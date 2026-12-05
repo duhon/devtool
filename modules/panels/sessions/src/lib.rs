@@ -209,7 +209,6 @@ impl Module for Sessions {
                 let row = ui::TableRow::new(
                     format!("session-{id}"),
                     vec![
-                        ui::text(id.to_string()),
                         label.key(format!("session-name-{id}")),
                         ui::text(date).key(format!("session-used-{id}")),
                         ui::row(vec![
@@ -239,12 +238,10 @@ impl Module for Sessions {
             .collect();
         body.push(
             ui::table(
-                ["#", "Session", "Last used", ""]
-                    .map(str::to_owned)
-                    .to_vec(),
+                ["Session", "Last used", ""].map(str::to_owned).to_vec(),
                 rows,
             )
-            .widths(vec![0, 55, 45, 0])
+            .widths(vec![55, 45, 0])
             .variant("roomy")
             .key("session-list"),
         );
