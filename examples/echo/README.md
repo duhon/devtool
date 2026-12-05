@@ -52,7 +52,8 @@ examples/echo/
   whose drivers the host lacks or has in an older minor version.
 - Optional: `order`, the tab or tool position and the order of the hooks; `toolbar`, the
   position of a panel's toolbar button when it differs from `order` (Export and Import sit
-  at 2).
+  at 2); `background`, `true` for a panel that keeps working closed (its commands and
+  streams go on, it gets every event, only its view goes).
 
 The version is the crate version; `package` writes it into `package.json`.
 Versions are `X.Y.Z`.

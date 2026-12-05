@@ -912,6 +912,10 @@ impl Module for Chat {
                 self.heard.push(name);
                 Vec::new()
             }
+            Event::Reply { tag, .. } => {
+                self.heard.push(tag);
+                Vec::new()
+            }
             _ => Vec::new(),
         }
     }
@@ -948,6 +952,30 @@ fn a_chat_panel_hears_its_watched_keys_and_its_turn_stops_when_hidden() {
         module: "chat".into(),
         tag: "turn".into()
     }));
+}
+
+#[test]
+fn a_background_panel_keeps_its_turn_when_hidden() {
+    let mut modules = modules();
+    let mut chat = manifest("chat", "panel", 1);
+    chat.background = true;
+    modules
+        .load(chat, Box::new(Linked::<Chat>::default()), json!({}))
+        .unwrap();
+    modules.show("chat");
+    let effects = modules.hide("chat");
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::Cancel { .. })),
+        "{effects:?}"
+    );
+    assert!(modules.view("chat").is_none());
+    // The turn's stream still reaches the closed panel.
+    modules.reply("chat", "turn", Ok(json!({"type": "copilot"})));
+    // Shown again, its second turn is refused: the first one still runs.
+    modules.show("chat");
+    assert_eq!(texts(modules.view("chat").unwrap()), ["turn,turn"]);
 }
 
 #[test]

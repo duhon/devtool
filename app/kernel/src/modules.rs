@@ -173,12 +173,13 @@ pub struct Loaded {
 const READS: &[&str] = &["kv.get", "os.env", "sources.read"];
 
 impl Loaded {
-    /// Services always get events. A closed panel is off: it gets only its start and the
+    /// Services and background panels always get events. A closed panel is off: it gets only its start and the
     /// answers to what it asked for then, the data of its synchronous hooks
     /// (`before_request`, `after_response`, `resolve`).
     fn active(&self, event: &wire::Event) -> bool {
         self.manifest.kind == Kind::Service
             || self.shown
+            || self.manifest.background
             || match &event.kind {
                 Some(event::Kind::Init(_) | event::Kind::Shown(_)) => true,
                 Some(event::Kind::Reply(wire::Reply { tag, .. }) | event::Kind::End(tag)) => {
@@ -395,7 +396,8 @@ impl Modules {
         self.send(id, kind(event::Kind::Shown(empty())))
     }
 
-    /// A closed panel stops: its view, streams, timers and locks go; services keep running.
+    /// A closed panel stops: its view, streams, timers and locks go; services and background
+    /// panels (`background` in the manifest) lose only the view.
     pub fn hide(&mut self, id: &str) -> Vec<Effect> {
         let Some(module) = self.loaded.get_mut(id) else {
             return Vec::new();
@@ -404,7 +406,8 @@ impl Modules {
             return Vec::new();
         }
         let mut effects = Vec::new();
-        if module.manifest.kind == Kind::Panel {
+        let module_kind = module.manifest.kind;
+        if module_kind == Kind::Panel && !module.manifest.background {
             // The panel learns it is hidden before its work stops.
             let event = kind(event::Kind::Hidden(empty()));
             effects.extend(self.update(id, event));
@@ -425,6 +428,9 @@ impl Modules {
         module.shown = false;
         module.view = None;
         effects.extend(self.send(id, kind(event::Kind::Hidden(empty()))));
+        if module_kind == Kind::Panel {
+            effects.push(Effect::Changed { module: id.into() });
+        }
         effects
     }
 
@@ -794,7 +800,7 @@ impl Modules {
                 if name == "diff.open" && !cmd.tag.is_empty() {
                     module.boot.insert(cmd.tag.clone());
                 }
-                // A turn streams until it ends; closing the panel cancels it.
+                // A turn streams until it ends; closing a panel that is not `background` cancels it.
                 if name == "agent.turn" {
                     if module.pending.contains_key(&cmd.tag) {
                         return self.refuse(

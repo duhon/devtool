@@ -677,15 +677,8 @@ impl Component for App {
                 return moved;
             }
             Msg::Check(line) => {
-                self.console_editor(&self.console_service)
-                    .with(|session| session.scroll_to_line(line));
-                self.viewports.insert(
-                    self.console_service.clone(),
-                    services_kernel::document::CheckViewport {
-                        top: line,
-                        visible_cursor: Some(line),
-                    },
-                );
+                let service = self.console_service.clone();
+                self.show_check(&service, line);
             }
             Msg::EditorError(message) => {
                 let service = self.console_service.clone();
@@ -1290,6 +1283,18 @@ impl App {
         request.reply.emit(value);
         Ok(())
     }
+    /// Puts the cursor on the check at `line` of `service` and scrolls it to the top.
+    fn show_check(&mut self, service: &str, line: usize) {
+        self.console_editor(service)
+            .with(|session| session.scroll_to_line(line));
+        self.viewports.insert(
+            service.to_owned(),
+            services_kernel::document::CheckViewport {
+                top: line,
+                visible_cursor: Some(line),
+            },
+        );
+    }
     fn approve_agent_run(&mut self, approve: bool) {
         let Some(mut pending) = self.agent_run.take() else {
             return;
@@ -1319,6 +1324,7 @@ impl App {
                 let params = pending.params.clone();
                 self.console_service = service.clone();
                 self.kernel.set_service(&service);
+                self.show_check(&service, line);
                 let request = self.run_request(
                     &service,
                     line,

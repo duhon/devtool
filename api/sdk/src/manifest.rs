@@ -38,6 +38,9 @@ pub struct Manifest {
     /// none for a service without Export and Import.
     #[serde(default)]
     pub transfer: Option<String>,
+    /// A panel that keeps working closed: only its view goes, its commands and streams go on.
+    #[serde(default)]
+    pub background: bool,
 }
 
 impl Manifest {
