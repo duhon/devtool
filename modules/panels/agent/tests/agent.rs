@@ -131,12 +131,13 @@ fn a_hidden_panel_keeps_its_turn_and_shows_the_context_window() {
             .starts_with("Agent · Context 42% · "),
         "{status}"
     );
-    let cmds = reply(
+    reply(
         &mut agent,
         &tag,
         json!({"type": "copilot", "event": "assistant.usage",
             "data": {"model": "model-a", "interactionType": "conversation-agent"}}),
     );
+    // A compaction call's model does not replace the chat's model.
     let cmds = reply(
         &mut agent,
         &tag,
