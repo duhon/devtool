@@ -1,5 +1,18 @@
 # Release notes
 
+## 6.3.0
+
+- Panels can keep working closed (`"background": true` in the manifest); the Agent panel
+  does, so switching panels no longer stops its turn.
+- The Agent's status shows the model that answers, how full the context window is, what
+  the Agent is doing (`Compacting…` while Copilot compacts it) and then the result.
+- Artemis speaks STOMP (`stomp://host:61613`): SEND, RECEIVE and a live SUBSCRIBE.
+- The Sessions table no longer shows the internal session number.
+- Sync of Settings → Sources conflicts less: Templates merge template by template, and
+  on the first sync (no common version yet) what only one side has is added to the other;
+  only records both sides have differently conflict.
+- A Sync conflict in Diff names the file in both column titles.
+
 ## 6.2.0
 
 - The Agent reads the Templates and jq Functions of a service and the Global ones
