@@ -1,5 +1,14 @@
 # Agent panel release notes
 
+## 4.2.0
+
+- Keeps working when you switch to another panel: the Agent button's light blinks green
+  while a turn runs, turns yellow when it waits for your approval and red on an error.
+- The status reads `Agent · model · Context 42% · …`: the model that answers, how full the
+  chat's context window is, then what the Agent is doing (`Compacting…` while Copilot
+  compacts it) or, once it has answered, the result (`OK`, `ERROR · …`).
+  Needs Services DevTools 6.3.
+
 ## 4.1.0
 
 - Asks in the chat before the Agent's web, file, shell or MCP actions (Settings → Agent access).

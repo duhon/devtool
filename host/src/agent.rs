@@ -683,17 +683,23 @@ impl Agent {
                                     return Err(Error::new(bridge.redactor.text(event.data["message"].as_str().unwrap_or("Copilot session failed"))));
                                 }
                                 "assistant.message_delta" | "assistant.message" | "tool.execution_start"
-                                | "tool.execution_complete" | "session.error" | "session.warning" | "skill.invoked" => {
+                                | "tool.execution_complete" | "session.error" | "session.warning" | "skill.invoked"
+                                | "session.usage_info" | "session.compaction_start" | "session.compaction_complete"
+                                | "assistant.usage" => {
                                     let fields=match event.event_type.as_str() {
                                         "assistant.message_delta"=>&["messageId","deltaContent"][..],
                                         "assistant.message"=>&["messageId","content"][..],
+                                        "assistant.usage"=>&["model","interactionType"][..],
                                         "tool.execution_start"|"tool.execution_complete"=>&["toolName","toolCallId","success"][..],
                                         "skill.invoked"=>&["name","source"][..],
+                                        "session.usage_info"=>&["currentTokens","tokenLimit"][..],
+                                        "session.compaction_start"=>&[][..],
+                                        "session.compaction_complete"=>&["error"][..],
                                         _=>&["message","errorType"][..],
                                     };
                                     let data:serde_json::Map<String,Value>=fields.iter().filter_map(|field|
                                         event.data.get(*field).map(|value|((*field).into(),value.clone()))).collect();
-                                    events.send(bridge.redactor.value(json!({"type":"copilot","event":event.event_type,"data":data})))
+                                    events.send(json!({"type":"copilot","event":event.event_type,"data":bridge.redactor.strings(Value::Object(data))}))
                                         .await.map_err(|_| Error::new("Console disconnected"))?;
                                 }
                                 _ => {}
@@ -1284,6 +1290,26 @@ impl Redactor {
         }
         text
     }
+    /// Redacts only the string values, never by field name: for Copilot's own events
+    /// on their way to the panel, whose protocol fields (like `currentTokens`) are not secrets.
+    pub fn strings(&self, value: Value) -> Value {
+        match value {
+            Value::String(text) => json!(self.text(&text)),
+            Value::Array(values) => Value::Array(
+                values
+                    .into_iter()
+                    .map(|value| self.strings(value))
+                    .collect(),
+            ),
+            Value::Object(values) => Value::Object(
+                values
+                    .into_iter()
+                    .map(|(key, value)| (key, self.strings(value)))
+                    .collect(),
+            ),
+            value => value,
+        }
+    }
     pub fn value(&self, value: Value) -> Value {
         match value {
             Value::String(text) => json!(self.text(&text)),
@@ -1483,6 +1509,15 @@ mod tests {
         assert_eq!(context["revision"], "instance:1");
         assert_eq!(context["checkId"], "check-1");
         assert_eq!(context["request"], "select [redacted], '{{.var.TOKEN}}'");
+    }
+    #[test]
+    fn copilot_events_keep_protocol_fields_and_mask_known_values() {
+        let redactor = Redactor::new(vec!["s3cr3t".into()]);
+        let data = redactor.strings(json!({"currentTokens":4200,"tokenLimit":10000,
+            "content":"the key is s3cr3t"}));
+        assert_eq!(data["currentTokens"], 4200);
+        assert_eq!(data["tokenLimit"], 10000);
+        assert_eq!(data["content"], "the key is [redacted]");
     }
     #[test]
     fn clips_large_debug_to_the_budget() {

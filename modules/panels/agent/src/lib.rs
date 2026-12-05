@@ -127,6 +127,8 @@ struct Turn {
 #[derive(Clone)]
 struct Outcome {
     text: String,
+    /// The result alone, without the operation: `OK`, `ERROR · …`.
+    message: String,
     indicator: &'static str,
     debug: Value,
 }
@@ -144,6 +146,7 @@ impl Outcome {
         };
         Self {
             text: format!("{operation} · {message}"),
+            message,
             indicator,
             debug: json!({"operation":operation,"started":started,"result":result}),
         }
@@ -181,6 +184,10 @@ pub struct Agent {
     approvals: BTreeMap<String, Value>,
     /// Questions of the Agent's web, file, shell and MCP tools, oldest first: `(reply tag, question)`.
     permissions: BTreeMap<String, VecDeque<(String, Value)>>,
+    /// How full each chat's context window is, in percent, as Copilot last reported it.
+    context: BTreeMap<String, u64>,
+    /// The model that last answered in each chat, as Copilot last reported it.
+    models: BTreeMap<String, String>,
     page: page::Page,
 }
 
@@ -462,6 +469,32 @@ impl Agent {
             "tool.execution_start" => {
                 turn.activity = format!("Tool: {}", data["toolName"].as_str().unwrap_or("Console"));
             }
+            "session.usage_info" => {
+                if let (Some(current), Some(limit)) =
+                    (data["currentTokens"].as_u64(), data["tokenLimit"].as_u64())
+                    && limit > 0
+                {
+                    let percent = (current.saturating_mul(100) / limit).min(100);
+                    self.context.insert(chat.into(), percent);
+                    turn.debug["context"] = json!(percent);
+                }
+            }
+            "session.compaction_start" => turn.activity = "Compacting…".into(),
+            "assistant.usage" => {
+                // Sub-agents, compaction and background calls may use other models.
+                let main = matches!(
+                    data["interactionType"].as_str(),
+                    None | Some("conversation-agent" | "conversation-user")
+                );
+                if let Some(model) = data["model"]
+                    .as_str()
+                    .filter(|model| main && !model.is_empty())
+                {
+                    self.models.insert(chat.into(), model.into());
+                    turn.debug["model"] = json!(model);
+                }
+            }
+            "session.compaction_complete" => turn.activity = "Copilot is responding…".into(),
             "skill.invoked" => {
                 let name = data["name"].as_str().unwrap_or("team skill").to_owned();
                 turn.activity = format!("Skill: {name}");
@@ -643,11 +676,24 @@ impl Agent {
                 .turns
                 .keys()
                 .any(|chat| self.page.approval(chat).is_some());
-        let title = self
-            .chats
+        let chat = self.chats.get(&self.active);
+        let title = chat.map(|chat| chat.title.clone()).unwrap_or_default();
+        // Model and context window, as Copilot last reported them; until then the chosen model.
+        let mut head = String::from("Agent");
+        if let Some(model) = self
+            .models
             .get(&self.active)
-            .map(|chat| chat.title.clone())
-            .unwrap_or_default();
+            .map(String::as_str)
+            .or_else(|| {
+                chat.and_then(|chat| chat.options["model"].as_str())
+                    .filter(|model| !model.is_empty())
+            })
+        {
+            head.push_str(&format!(" · {model}"));
+        }
+        if let Some(percent) = self.context.get(&self.active) {
+            head.push_str(&format!(" · Context {percent}%"));
+        }
         let (text, indicator, mut debug) = if self.list_open {
             match &self.list_outcome {
                 Some(outcome) => (
@@ -670,14 +716,10 @@ impl Agent {
             } else {
                 turn.activity.as_str()
             };
-            (
-                format!("Agent · {title} · {activity}"),
-                "busy",
-                turn.debug.clone(),
-            )
+            (format!("{head} · {activity}"), "busy", turn.debug.clone())
         } else if let Some(outcome) = self.outcomes.get(&self.active) {
             (
-                format!("Agent · {title} · {}", outcome.text),
+                format!("{head} · {}", outcome.message),
                 outcome.indicator,
                 outcome.debug.clone(),
             )
@@ -994,16 +1036,9 @@ impl Module for Agent {
                 ]
             }
             Event::Hidden => {
-                // A closed panel is off: its turns stop.
-                let chats: Vec<String> = self.turns.keys().cloned().collect();
-                let mut cmds = Vec::new();
-                for chat in chats {
-                    cmds.extend(self.stop(&chat));
-                    cmds.extend(self.finish(&chat, json!({"stopped": true})));
-                }
-                cmds.extend(self.page.shutdown());
+                // The panel works in the background: its turns go on, its light shows them.
                 self.visible = false;
-                cmds
+                Vec::new()
             }
             Event::Workspace => vec![cmd::workspace_list(SESSIONS)],
             Event::Storage { key } if key == CHATS => vec![cmd::kv_get(CHATS, CHATS)],

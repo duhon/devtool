@@ -93,7 +93,7 @@ fn a_sent_message_runs_a_turn_and_keeps_its_answer() {
 }
 
 #[test]
-fn hiding_the_panel_stops_its_turns_and_page_calls_of_unknown_turns_are_revoked() {
+fn page_calls_of_unknown_turns_are_revoked() {
     let mut agent = loaded();
     let cmds = agent.update(Event::ToolCall {
         tag: "call-1".into(),
@@ -103,19 +103,69 @@ fn hiding_the_panel_stops_its_turns_and_page_calls_of_unknown_turns_are_revoked(
     let revoked = find(&cmds, "agent.reply");
     assert_eq!(revoked.tag, "call-1");
     assert!(revoked.args()["result"]["error"].is_string());
+}
 
-    agent.update(Event::Ui {
+#[test]
+fn a_hidden_panel_keeps_its_turn_and_shows_the_context_window() {
+    let mut agent = loaded();
+    let cmds = agent.update(Event::Ui {
         msg: Msg::Send,
         value: Some("Hi".into()),
     });
+    let tag = find(&cmds, "agent.turn").tag.clone();
     let cmds = agent.update(Event::Hidden);
-    assert!(names(&cmds).contains(&"agent.stop"), "{:?}", names(&cmds));
-    let saved = find(&cmds, "kv.put").args();
-    let chat = saved["value"].as_object().unwrap().values().next().unwrap();
-    assert_eq!(
-        chat["messages"].as_array().unwrap().last().unwrap()["role"],
-        "notice"
+    assert!(!names(&cmds).contains(&"agent.stop"), "{:?}", names(&cmds));
+
+    let cmds = reply(
+        &mut agent,
+        &tag,
+        json!({"type": "copilot", "event": "session.usage_info",
+            "data": {"currentTokens": 42_000, "tokenLimit": 100_000}}),
     );
+    let status = find(&cmds, "status.set").args();
+    assert_eq!(status["indicator"], "busy");
+    assert!(
+        status["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Agent · Context 42% · "),
+        "{status}"
+    );
+    let cmds = reply(
+        &mut agent,
+        &tag,
+        json!({"type": "copilot", "event": "assistant.usage",
+            "data": {"model": "model-a", "interactionType": "conversation-agent"}}),
+    );
+    let cmds = reply(
+        &mut agent,
+        &tag,
+        json!({"type": "copilot", "event": "assistant.usage",
+            "data": {"model": "model-b", "interactionType": "conversation-compaction"}}),
+    );
+    let status = find(&cmds, "status.set").args();
+    assert!(
+        status["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("Agent · model-a · Context 42% · "),
+        "{status}"
+    );
+    let cmds = reply(
+        &mut agent,
+        &tag,
+        json!({"type": "copilot", "event": "session.compaction_start", "data": {}}),
+    );
+    let status = find(&cmds, "status.set").args();
+    assert_eq!(
+        status["text"],
+        "Agent · model-a · Context 42% · Compacting…"
+    );
+
+    let cmds = reply(&mut agent, &tag, json!({"type": "result", "result": {}}));
+    let status = find(&cmds, "status.set").args();
+    assert_eq!(status["indicator"], "ok", "{status}");
+    assert_eq!(status["text"], "Agent · model-a · Context 42% · OK");
 }
 
 #[test]

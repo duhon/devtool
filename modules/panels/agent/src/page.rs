@@ -257,11 +257,6 @@ impl Page {
         cmds
     }
 
-    pub fn shutdown(&mut self) -> Vec<Cmd> {
-        let turns: Vec<String> = self.active.iter().cloned().collect();
-        turns.iter().flat_map(|turn| self.revoke(turn)).collect()
-    }
-
     pub fn approval(&self, chat: &str) -> Option<&Approval> {
         self.pending
             .as_ref()
