@@ -792,8 +792,8 @@ impl Settings {
             DIFF,
             conflict["left"].as_str().unwrap_or_default(),
             conflict["right"].as_str().unwrap_or_default(),
-            "Local",
-            &resolving.name,
+            &format!("Local · {}", resolving.file),
+            &format!("{} · {}", resolving.name, resolving.file),
             language,
         );
         let status = format!("Sync source · Resolve {} in Diff", resolving.file);

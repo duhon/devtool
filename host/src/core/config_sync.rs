@@ -1,8 +1,9 @@
 //! The three-way comparison of a configuration file between the local source, a shared
 //! source and the cache (the shared source as of the last sync, the common base). Files are
-//! compared by record: a Dictionary by set and variable, Templates by service and section,
-//! Functions by service, hints line by line. A record both sides changed differently is a conflict; the rest merges
-//! by itself.
+//! compared by record: a Dictionary by set and variable, Templates by service, section and
+//! template, Functions by service, hints line by line. A record both sides changed differently
+//! is a conflict; the rest merges by itself. Without a base (the first sync) a record only one
+//! side has is added to the other; only records both have differently conflict.
 //!
 //! Texts come out in a stable form (sorted keys, one record per line) so a difference shown
 //! to the user is a record.
@@ -170,22 +171,136 @@ pub fn stable(kind: Kind, text: &str) -> Result<String, String> {
     }
 }
 
+/// What each side keeps of a record and whether they conflict.
+type Picked<'a, T> = (Option<&'a T>, Option<&'a T>, bool);
+
 /// One record in the three versions: what each side keeps and whether they conflict.
 /// `base` is `None` without a base, `Some(None)` for a record the base lacks.
-#[allow(clippy::type_complexity)]
-fn pick<'a>(
-    base: Option<Option<&'a Value>>,
-    local: Option<&'a Value>,
-    source: Option<&'a Value>,
-) -> (Option<&'a Value>, Option<&'a Value>, bool) {
+fn pick<'a, T: PartialEq + ?Sized>(
+    base: Option<Option<&'a T>>,
+    local: Option<&'a T>,
+    source: Option<&'a T>,
+) -> Picked<'a, T> {
     if local == source {
         return (local, source, false);
     }
     match base {
         Some(base) if base == local => (source, source, false),
         Some(base) if base == source => (local, local, false),
+        // Without a base a record one side lacks is new on the other.
+        None if local.is_none() => (source, source, false),
+        None if source.is_none() => (local, local, false),
         _ => (local, source, true),
     }
+}
+
+/// The pieces of a Templates section: the text before the first template (key ``) and each
+/// template from its `@name` line to the next one, by name (a repeated name gets `#n`). A
+/// piece is compared without the newlines that end it; those are kept as its separator.
+fn pieces(text: &str) -> Vec<(String, String)> {
+    let mut pieces: Vec<(String, String)> = Vec::new();
+    for line in text.split_inclusive('\n') {
+        if let Some(header) = line.strip_prefix('@') {
+            let name: String = header
+                .chars()
+                .take_while(|c| !c.is_whitespace() && *c != '(')
+                .collect();
+            let mut key = format!("@{name}");
+            let mut n = 1;
+            while pieces.iter().any(|(other, _)| *other == key) {
+                n += 1;
+                key = format!("@{name}#{n}");
+            }
+            pieces.push((key, line.to_owned()));
+        } else if let Some((_, text)) = pieces.last_mut() {
+            text.push_str(line);
+        } else {
+            pieces.push((String::new(), line.to_owned()));
+        }
+    }
+    pieces
+}
+
+/// A piece without its ending newlines, and those newlines.
+fn trimmed(piece: &str) -> (String, String) {
+    let body = piece.trim_end_matches('\n');
+    (body.to_owned(), piece[body.len()..].to_owned())
+}
+
+/// The section text of the kept pieces, in `order`, separated by their own newlines (one at
+/// least); it ends as `like` does.
+fn join(
+    order: &[String],
+    kept: &BTreeMap<&String, &String>,
+    tails: &BTreeMap<String, String>,
+    like: &str,
+) -> String {
+    let mut text = String::new();
+    let mut tail = String::new();
+    for key in order {
+        if let Some(piece) = kept.get(key) {
+            if !text.is_empty() {
+                text.push_str(if tail.is_empty() { "\n" } else { &tail });
+            }
+            text.push_str(piece);
+            tail = tails.get(key).cloned().unwrap_or_default();
+        }
+    }
+    if !text.is_empty() {
+        text.push_str(&trimmed(like).1);
+    }
+    text
+}
+
+/// A Templates section both sides changed: merged template by template. The two sides' texts
+/// (`None` for a side without the section) and the templates that conflict.
+fn merge_section(
+    base: Option<Option<&str>>,
+    local: Option<&str>,
+    source: Option<&str>,
+) -> (Option<String>, Option<String>, usize) {
+    let split =
+        |text: Option<&str>| -> Vec<(String, String)> { text.map(pieces).unwrap_or_default() };
+    let (b, l, s) = (base.map(&split), split(local), split(source));
+    let mut tails = BTreeMap::new();
+    for (key, piece) in s.iter().chain(&l) {
+        tails.insert(key.clone(), trimmed(piece).1);
+    }
+    let map = |pieces: &[(String, String)]| -> BTreeMap<String, String> {
+        pieces
+            .iter()
+            .map(|(key, piece)| (key.clone(), trimmed(piece).0))
+            .collect()
+    };
+    let (bm, lm, sm) = (b.as_deref().map(map), map(&l), map(&s));
+    let mut order: Vec<String> = l.iter().map(|(key, _)| key.clone()).collect();
+    for (key, _) in &s {
+        if !order.contains(key) {
+            order.push(key.clone());
+        }
+    }
+    let (mut left, mut right) = (BTreeMap::new(), BTreeMap::new());
+    let mut conflicts = 0;
+    for key in &order {
+        let (kept_left, kept_right, conflict) = pick(
+            bm.as_ref().map(|base| base.get(key)),
+            lm.get(key),
+            sm.get(key),
+        );
+        conflicts += usize::from(conflict);
+        if let Some(text) = kept_left {
+            left.insert(key, text);
+        }
+        if let Some(text) = kept_right {
+            right.insert(key, text);
+        }
+    }
+    let like = local.or(source).unwrap_or_default();
+    let side = |kept: &BTreeMap<&String, &String>, had: bool| {
+        (had || !kept.is_empty()).then(|| join(&order, kept, &tails, like))
+    };
+    let had = local.is_some() || source.is_some();
+    (side(&left, had), side(&right, had), conflicts)
 }
 
 fn merge_documents(
@@ -211,11 +326,27 @@ fn merge_documents(
             .collect();
         let (mut left_group, mut right_group) = (BTreeMap::new(), BTreeMap::new());
         for key in keys {
-            let (kept_left, kept_right, conflict) = pick(
-                base_group.map(|group| group.get(key)),
-                l.get(key),
-                s.get(key),
-            );
+            let base_value = base_group.map(|group| group.get(key));
+            let (kept_left, kept_right, conflict) = pick(base_value, l.get(key), s.get(key));
+            let texts = [kept_left, kept_right]
+                .iter()
+                .all(|value| value.is_none_or(Value::is_string));
+            if conflict && kind == Kind::Templates && texts {
+                // A section both changed merges by template.
+                let (merged_left, merged_right, count) = merge_section(
+                    base_value.map(|value| value.and_then(Value::as_str)),
+                    kept_left.and_then(Value::as_str),
+                    kept_right.and_then(Value::as_str),
+                );
+                conflicts += count;
+                if let Some(value) = merged_left {
+                    left_group.insert(key.clone(), Value::String(value));
+                }
+                if let Some(value) = merged_right {
+                    right_group.insert(key.clone(), Value::String(value));
+                }
+                continue;
+            }
             conflicts += usize::from(conflict);
             if let Some(value) = kept_left {
                 left_group.insert(key.clone(), value.clone());
@@ -369,16 +500,18 @@ fn merge_lines(base: &[&str], local: &[&str], source: &[&str]) -> Vec<Chunk> {
     chunks
 }
 
-/// Without a base every difference is a conflict.
+/// Without a base lines only one side has are added; lines both changed conflict.
 fn compare_lines(local: &[&str], source: &[&str]) -> Vec<Chunk> {
     capture_diff_slices(Algorithm::Myers, local, source)
         .into_iter()
         .map(|op| {
             let (tag, old, new) = op.as_tag_tuple();
-            if tag == similar::DiffTag::Equal {
-                Chunk::Same(local[old].concat())
-            } else {
-                Chunk::Conflict(local[old].concat(), source[new].concat())
+            let (mine, theirs) = (local[old].concat(), source[new].concat());
+            match tag {
+                similar::DiffTag::Equal => Chunk::Same(mine),
+                similar::DiffTag::Insert => Chunk::Same(theirs),
+                similar::DiffTag::Delete => Chunk::Same(mine),
+                similar::DiffTag::Replace => Chunk::Conflict(mine, theirs),
             }
         })
         .collect()
@@ -426,7 +559,16 @@ pub fn state(kind: Kind, base: Option<&str>, local: &str, source: &str) -> Resul
         return Ok(State::Same);
     }
     let Some(base) = base.and_then(|base| stable(kind, base).ok()) else {
-        return Ok(State::Conflict);
+        // Without a base: the merge either only adds to one side or conflicts.
+        return Ok(if merged.conflicts > 0 {
+            State::Conflict
+        } else if merged.left == stable_local {
+            State::Local
+        } else if merged.left == stable_source {
+            State::Source
+        } else {
+            State::Both
+        });
     };
     Ok(if base == stable_local {
         State::Source
@@ -515,16 +657,70 @@ mod tests {
     }
 
     #[test]
-    fn without_a_base_every_difference_conflicts() {
-        let local = dictionary(json!({"dev": {"HOST": "a"}}));
+    fn without_a_base_records_one_side_lacks_are_added_and_different_ones_conflict() {
+        let local = dictionary(json!({"dev": {"HOST": "a"}, "mine": {"X": "1"}}));
         let source = dictionary(json!({"dev": {"HOST": "a", "PORT": "1"}}));
         assert_eq!(
             state(Kind::Dictionary, None, &local, &source),
+            Ok(State::Both)
+        );
+        let merged = merge(Kind::Dictionary, None, &local, &source).unwrap();
+        let value: Value = serde_json::from_str(&merged.left).unwrap();
+        assert_eq!(
+            value["sets"],
+            json!({"dev": {"HOST": "a", "PORT": "1"}, "mine": {"X": "1"}})
+        );
+        let only_added = dictionary(json!({"dev": {"HOST": "a", "PORT": "1"}, "mine": {}}));
+        assert_eq!(
+            state(Kind::Dictionary, None, &only_added, &source),
+            Ok(State::Local)
+        );
+        let other = dictionary(json!({"dev": {"HOST": "b"}}));
+        assert_eq!(
+            state(Kind::Dictionary, None, &local, &other),
             Ok(State::Conflict)
         );
         assert_eq!(
             state(Kind::Dictionary, None, &local, &local),
             Ok(State::Same)
+        );
+    }
+
+    #[test]
+    fn a_section_both_changed_merges_by_template() {
+        let library =
+            |check: &str| serde_json::to_string(&json!({"rest": {"check": check}})).unwrap();
+        let base = library("@a(x) A\nbody a\n\n@b B\nbody b");
+        let local = library("@a(x) A\nbody a2\n\n@b B\nbody b\n@c C\nnew c");
+        let source = library("@a(x) A\nbody a\n\n@b B\nbody b2\n@d D\nnew d");
+        let merged = merge(Kind::Templates, Some(&base), &local, &source).unwrap();
+        assert_eq!(merged.conflicts, 0);
+        let value: Value = serde_json::from_str(&merged.left).unwrap();
+        assert_eq!(
+            value["rest"]["check"],
+            "@a(x) A\nbody a2\n\n@b B\nbody b2\n@c C\nnew c\n@d D\nnew d"
+        );
+        // Without a base, templates only one side has are added too.
+        let merged = merge(
+            Kind::Templates,
+            None,
+            &local,
+            &library("@a(x) A\nbody a2\n\n@e E\ne"),
+        )
+        .unwrap();
+        assert_eq!(merged.conflicts, 0);
+        let value: Value = serde_json::from_str(&merged.left).unwrap();
+        assert_eq!(
+            value["rest"]["check"],
+            "@a(x) A\nbody a2\n\n@b B\nbody b\n@c C\nnew c\n@e E\ne"
+        );
+        let clash = library("@a(x) A\nbody a3\n\n@b B\nbody b");
+        let merged = merge(Kind::Templates, Some(&base), &local, &clash).unwrap();
+        assert_eq!(merged.conflicts, 1);
+        let right: Value = serde_json::from_str(&merged.right).unwrap();
+        assert_eq!(
+            right["rest"]["check"],
+            "@a(x) A\nbody a3\n\n@b B\nbody b\n@c C\nnew c"
         );
     }
 
@@ -609,5 +805,7 @@ mod tests {
         assert_eq!(merged.conflicts, 1);
         assert_eq!(merged.left, "a\nb\nc\n");
         assert_eq!(merged.right, "a\nx\nc\n");
+        let merged = merge(Kind::Hints, None, "a\nb\n", "a\nb\nc\n").unwrap();
+        assert_eq!((merged.conflicts, merged.left.as_str()), (0, "a\nb\nc\n"));
     }
 }

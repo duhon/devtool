@@ -45,12 +45,12 @@
     'Local is always listed and cannot be removed');
   await click(await wait(() => document.querySelector('[data-testid="source-sync-sync"]'),
     () => `A new source waits to be synced: ${testid('source-status-sync').textContent}`));
-  // Local already has a Dictionary and a new source has no cache: the difference is a conflict.
-  await click(await wait(() => document.querySelector('[data-testid="diff-done"]'), 'A new source conflicts with the Local file'));
-  await settingsTab('sources');
+  // Local already has a Dictionary and a new source has no cache: what only one side has is
+  // added to the other, no conflict.
   await synced();
+  assert(!document.querySelector('[data-testid="diff-done"]'), 'A first sync of different records must not conflict');
   await showSet();
-  assert(dictionary().getValue().includes('a.invalid'), 'Done took the source text for Local');
+  assert(dictionary().getValue().includes('a.invalid'), 'The first sync added the source set to Local');
 
   // Local edit: pushed to the folder.
   await edit('a.invalid', 'local.invalid');
@@ -81,6 +81,8 @@
   const left = testDriver.editorOf('diff-left').getValue();
   const right = testDriver.editorOf('diff-right');
   assert(left.includes('l2.invalid') && right.getValue().includes('s2.invalid'), `Local left, source right: ${left}`);
+  assert(testid('diff-left-title').textContent === 'Local · dictionary.json'
+    && testid('diff-right-title').textContent === 'Sync · dictionary.json · saved on Done', 'The titles name the file and the side Done saves');
   right.setValue(right.getValue().replace('s2.invalid', 'm.invalid'));
   await click(testid('diff-done'));
   await wait(async () => (await file('dictionary.json')).includes('m.invalid'), 'Done must write the folder');

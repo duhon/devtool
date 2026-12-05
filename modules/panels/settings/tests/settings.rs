@@ -166,8 +166,8 @@ fn a_sync_opens_each_conflict_in_diff_and_resolves_it_on_done() {
         ),
     });
     assert_eq!(cmds[0].name, "diff.open");
-    assert_eq!(cmds[0].args()["left_title"], "Local");
-    assert_eq!(cmds[0].args()["right_title"], "Team");
+    assert_eq!(cmds[0].args()["left_title"], "Local · dictionary.json");
+    assert_eq!(cmds[0].args()["right_title"], "Team · dictionary.json");
     let cmds = settings.update(Event::Reply {
         tag: "diff".into(),
         result: Ok(json!({"text": "{\"a\":1}"})),

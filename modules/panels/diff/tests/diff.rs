@@ -151,3 +151,12 @@ fn an_opened_comparison_runs_until_done_or_stopped() {
     assert_eq!(editors(&diff)[1].text, "");
     assert!(ui(&mut diff, Msg::Stop, None).is_empty());
 }
+
+#[test]
+fn a_comparison_to_settle_marks_the_column_done_saves() {
+    let mut diff = Diff::default();
+    open(&mut diff, "a", "b");
+    let shown = format!("{:?}", diff.view());
+    assert!(shown.contains("Theirs · saved on Done"), "{shown}");
+    assert!(!shown.contains("Mine · saved"), "{shown}");
+}

@@ -209,6 +209,11 @@ impl Diff {
             .get(self.current)
             .map_or(0, |chunk| chunk.rows.start);
         let mut children = Vec::new();
+        // The right column is what Done saves.
+        let title = match side {
+            Side::Right if self.pending => format!("{title} · saved on Done"),
+            _ => title.clone(),
+        };
         if title != default {
             children.push(
                 ui::text(title.clone())

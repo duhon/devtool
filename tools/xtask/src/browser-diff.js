@@ -96,8 +96,8 @@
   await open({left: 'one\ntwo', right: 'one\n2', left_title: 'Mine', right_title: 'Theirs'});
   await openPanel('diff');
   await wait(() => text('left') === 'one\ntwo' && text('right') === 'one\n2', 'The comparison must open');
-  assert(testid('diff-left-title').textContent === 'Mine' && testid('diff-right-title').textContent === 'Theirs',
-    'The columns must have the titles of the opener');
+  assert(testid('diff-left-title').textContent === 'Mine' && testid('diff-right-title').textContent === 'Theirs · saved on Done',
+    'The columns must have the titles of the opener; Done saves the right one');
   await wait(() => light() === 'running', () => `A pending comparison must light the button: ${light()}`);
   assert(!testid('diff-stop').disabled, 'Stop must be enabled while the comparison is pending');
   set('right', 'one\ntwo!');
