@@ -261,6 +261,8 @@
   await click(testid('agent-approve-run'));
   await wait(async () => await count() >= beforeConcurrent + 2,
     'Both the ordinary and approved Agent requests must actually reach the service before Stop');
+  // Approving an Agent run moves the cursor to its check; come back to the manual one.
+  await select(0);
   await wait(() => status().classList.contains('is-running') && agentStatus().classList.contains('is-running')
     && elapsedMs(status()) > elapsedMs(agentStatus()),
     () => `Main and Agent clocks must both run and differ: ${status().textContent} / ${agentStatus().textContent}`);

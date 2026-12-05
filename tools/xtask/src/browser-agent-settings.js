@@ -131,11 +131,12 @@
     await testDriver.settingsTab('sources');
     await click(await wait(() => document.querySelector('[data-testid="source-sync-team"]'),
       () => `The source's Dictionary must wait to be synced: ${document.body.innerText.slice(0, 600)}`));
-    // Local has its own Dictionary and the new source no cache: the difference is a conflict; Done takes the source's.
-    await click(await wait(() => document.querySelector('[data-testid="diff-done"]'), 'The Dictionary conflict must open in Diff'));
+    // Local's own Dictionary sets and the new source's (no cache yet) differ only in sets one
+    // side has, so the first sync merges them without a conflict.
     await testDriver.settingsTab('sources');
     await wait(() => document.querySelector('[data-testid="source-status-team"]')?.textContent === 'In sync',
       () => `Syncing must bring the source's settings to Local: ${document.body.innerText.slice(0,700)}`);
+    assert(!document.querySelector('[data-testid="diff-done"]'), 'A first sync of disjoint sets must not open Diff');
     await openPanel('dictionary');
     const set = await wait(() => document.querySelector('[data-testid="dictionary-set-team"]'),
       () => `The synced Dictionary set must be listed: ${testid('dictionary-tabs').textContent}`);
