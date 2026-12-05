@@ -17,8 +17,11 @@ Use discovery when metric or label names are unknown.
   expressions, such as `now-1h`.
 - `Query-Step: 30s` is the evaluation spacing, not a PromQL range selector.
 - `Query-Timeout` controls the requested server evaluation timeout.
+- Export curl / Import curl (Transfer panel): `curl --get` against `/api/v1/query` or
+  `/api/v1/query_range` with `--data-urlencode`; relative times are exported as the
+  absolute timestamps of the export moment, `--user` is not imported.
 
-Use existing `{{var:name}}`, `{{env:NAME}}` or Dictionary placeholders, including
+Use existing `{{.var.name}}`, `{{.env.NAME}}` or Dictionary references (`{{:name}}`), including
 for sensitive header values. Do not copy credentials into query documents.
 Keep PromQL expressions unchanged unless the user asks to edit them.
 

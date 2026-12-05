@@ -369,12 +369,6 @@ fn reflection_falls_back_to_v1alpha_and_asks_for_each_dependency() {
     assert_eq!(request["metadata"], json!([["authorization", "Bearer t"]]));
     assert_eq!(request["timeoutMs"], 5000);
     assert_eq!(ask, Ask::FileContainingSymbol("fixture.Echo".into()));
-    assert!(
-        build(&mut grpc, &check(text), &[])
-            .unwrap_err()
-            .contains("being loaded through server reflection")
-    );
-
     let cmds = grpc.update(Event::Reply {
         tag,
         result: Ok(answer(12, None)),
@@ -436,6 +430,59 @@ fn reflection_falls_back_to_v1alpha_and_asks_for_each_dependency() {
         .map(|item| item.label)
         .collect();
     assert_eq!(methods, vec!["Unary"]);
+}
+
+#[test]
+fn a_run_without_descriptors_waits_for_reflection() {
+    let text = "#target\ngrpc://localhost:50051/fixture.Echo/Unary\n#payload\n{\"text\":\"hi\"}";
+    let mut grpc = Grpc::default();
+    let run = |grpc: &mut Grpc| {
+        grpc.update(Event::Run {
+            tag: RUN.into(),
+            check: check(text),
+            transform: false,
+        })
+    };
+    let cmds = run(&mut grpc);
+    assert!(cmds.iter().all(|cmd| cmd.name != "run.result"), "{cmds:?}");
+    assert_eq!(statuses(&cmds), vec!["Discovery…"]);
+    let (tag, _, _) = reflection_call(&cmds);
+    let cmds = grpc.update(Event::Reply {
+        tag,
+        result: Ok(answer(0, Some(files(&["input.proto"])))),
+    });
+    let (tag, _, _) = reflection_call(&cmds);
+    let cmds = grpc.update(Event::Reply {
+        tag,
+        result: Ok(answer(0, Some(files(&["google/protobuf/timestamp.proto"])))),
+    });
+    let resolve = cmds
+        .iter()
+        .find(|cmd| cmd.name == "vars.resolve")
+        .expect("the run goes on");
+    assert_eq!(resolve.tag, format!("{RUN}:resolve"));
+
+    let mut grpc = Grpc::default();
+    let (tag, _, _) = reflection_call(&run(&mut grpc));
+    let cmds = grpc.update(Event::Reply {
+        tag,
+        result: Err(Failure::new("connection refused")),
+    });
+    let failed = cmds.iter().find(|cmd| cmd.name == "run.result").unwrap();
+    assert_eq!(failed.tag, RUN);
+    assert_eq!(
+        failed.args()["error"],
+        "Reflection failed: connection refused"
+    );
+
+    let mut grpc = Grpc::default();
+    let (tag, _, _) = reflection_call(&run(&mut grpc));
+    grpc.update(Event::Cancel { tag: RUN.into() });
+    let cmds = grpc.update(Event::Reply {
+        tag,
+        result: Err(Failure::new("connection refused")),
+    });
+    assert!(cmds.iter().all(|cmd| cmd.name != "run.result"));
 }
 
 #[test]

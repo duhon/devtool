@@ -2,10 +2,11 @@
   "id": "valkey",
   "kind": "service",
   "name": "Valkey",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "Valkey commands, live Pub/Sub and contextual command completion.",
   "abi": 2,
   "app": ">=4.1.0",
   "drivers": {"tcp": "1.1"},
-  "order": 9
+  "order": 9,
+  "transfer": "valkey-cli"
 }

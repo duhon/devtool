@@ -216,3 +216,43 @@ fn shell_commands_variables_and_flags_highlight() {
     assert_eq!(styled[5][0], pair("LANG", "attribute"));
     assert!(styled[7].is_empty());
 }
+
+#[test]
+fn export_writes_the_command_or_a_readable_ssh_line() {
+    let terminal = Terminal::default();
+    assert_eq!(
+        terminal
+            .export(&check("#target\nbash -c\n#payload\nls -la\necho 'hi'"))
+            .unwrap(),
+        "ls -la\necho 'hi'"
+    );
+    assert_eq!(
+        terminal
+            .export(&check(
+                "#target\nssh -p 2222 ops@host\n#payload\nps aux \\\n  | grep 'web'\ndf -h\n#metadata\nA: 1"
+            ))
+            .unwrap(),
+        "ssh \\\n  -p '2222' \\\n  'ops@host' \\\n  '\
+export A='\\''1'\\''; ps aux \\\n  | grep '\\''web'\\''\ndf -h'"
+    );
+    assert!(terminal.export(&check("#target\nssh host")).is_err());
+}
+
+#[test]
+fn import_reads_ssh_in_both_forms_and_everything_else_runs_locally() {
+    let terminal = Terminal::default();
+    let text = "#target\nssh -p 2222 ops@host\n#payload\nps aux \\\n  | grep 'web'\ndf -h";
+    let exported = terminal.export(&check(text)).unwrap();
+    assert_eq!(terminal.import(&exported).unwrap(), text);
+    assert_eq!(
+        terminal.import("ssh -o 'A=b c' host ls -la /tmp").unwrap(),
+        "#target\nssh -o 'A=b c' host\n#payload\nls -la /tmp"
+    );
+    assert_eq!(
+        terminal.import("ls -la | wc -l").unwrap(),
+        "#target\nbash -c\n#payload\nls -la | wc -l"
+    );
+    assert!(terminal.import("ssh -p 22").is_err());
+    assert!(terminal.import("ssh host").is_err());
+    assert!(terminal.import("ssh host 'ls").is_err());
+}

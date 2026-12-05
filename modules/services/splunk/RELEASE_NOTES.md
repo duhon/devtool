@@ -1,5 +1,9 @@
 # Splunk module release notes
 
+## 5.2.0
+
+- Export/Import as curl in the Transfer panel, against the search export endpoint; `Count`, `Offset`, `Format` and `Columns-*` stay local.
+
 ## 5.1.0
 
 - `Transform: {{$name(args)}}` in `#options` works here: `.` is `{columns, rows}` of the search; an array of objects or `{columns, rows}` shows as a table, anything else as JSON.

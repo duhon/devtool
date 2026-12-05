@@ -695,3 +695,37 @@ fn checks_highlight_sql_and_result_tables() {
     );
     assert!(styled[7].contains(&pair("1", "number")));
 }
+
+#[test]
+fn mysql_export_and_import() {
+    let mysql = Mysql::default();
+    let text = "#target\nmysql://app:p%40ss'w@db.example:3307/shop?require_ssl=true\n#payload\nSELECT *\nFROM items\nWHERE name = 'a'";
+    let command = mysql.export(&check(text)).unwrap();
+    assert_eq!(
+        command,
+        "MYSQL_PWD='p@ss'\\''w' mysql \\\n  --host='db.example' \\\n  --port=3307 \\\n  --user='app' \\\n  --database='shop' \\\n  --ssl-mode=REQUIRED \\\n  --table \\\n  --execute='SELECT *\nFROM items\nWHERE name = '\\''a'\\'''"
+    );
+    assert_eq!(
+        mysql.import(&command).unwrap(),
+        text.replace("p%40ss'w", "p%40ss%27w")
+    );
+    assert_eq!(
+        mysql
+            .import("MYSQL_PWD=x mysql -h db.example -P 3306 -uapp -D shop --ssl-mode=DISABLED -e 'SELECT 1;'")
+            .unwrap(),
+        "#target\nmysql://app:x@db.example:3306/shop\n#payload\nSELECT 1;"
+    );
+    assert_eq!(
+        mysql
+            .import("mysql --host=db.example --user=app -pxy shop -E -e 'SELECT 1'")
+            .unwrap(),
+        "#target\nmysql://app:xy@db.example/shop\n#payload\nSELECT 1\\G"
+    );
+    assert!(mysql.import("mysqldump shop").is_err());
+    assert!(mysql.import("mysql -h db.example").is_err());
+    assert!(
+        mysql
+            .export(&check("#target\nhttp://x\n#payload\nSELECT 1"))
+            .is_err()
+    );
+}

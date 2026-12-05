@@ -5,6 +5,9 @@ description: "Splunk searches in the Services DevTools Console: #target, #payloa
 
 # Splunk service
 
+Export curl / Import curl (Transfer panel) use the export call with `--data-urlencode`;
+Count, Offset, Format and Columns-* are not exported, `--user` is not imported.
+
 Use `#target` for the base URL, optional `#metadata`, and `#payload` with SPL.
 `#metadata` takes HTTP headers and the search's own parameters Search-From,
 Search-To, Search-App and Search-Preview as Name: value lines. `#options` accepts

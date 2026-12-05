@@ -292,9 +292,13 @@ pub fn complete(check: &Check, pos: usize, discovered: &Value) -> Completions {
             }
             let value = at.before.trim_start();
             let from = at.line_start(at.line) + at.before.len() - value.len();
-            let items = ["http://localhost:8161", "https://"]
-                .map(|url| item(url, "Target", "url"))
-                .into();
+            let items = [
+                "http://localhost:8161",
+                "https://",
+                "stomp://localhost:61613",
+            ]
+            .map(|url| item(url, "Target", "url"))
+            .into();
             finish(from, at.pos, value, items)
         }
         Some("metadata" | "headers") => pairs(
@@ -418,7 +422,7 @@ mod tests {
     #[test]
     fn action_offers_commands_first_then_clauses_never_headers() {
         let commands = at("#target\nhttp://b\n#action\n", &Value::Null).1;
-        assert_eq!(commands.len(), 13);
+        assert_eq!(commands.len(), 14);
         assert!(commands.iter().all(|text| text.ends_with(' ')));
         let clauses = at("#action\nBROWSE\n/orders W", &Value::Null).1;
         assert_eq!(clauses[0], "WHERE ");

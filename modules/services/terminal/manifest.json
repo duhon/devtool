@@ -2,10 +2,11 @@
   "id": "terminal",
   "kind": "service",
   "name": "Terminal",
-  "version": "5.1.0",
+  "version": "5.2.0",
   "description": "Run a command through a target (a local shell or an ssh connection) and show its output.",
   "abi": 2,
   "app": ">=4.0",
   "drivers": {"process": "1"},
-  "order": 6
+  "order": 6,
+  "transfer": "ssh"
 }

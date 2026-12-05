@@ -2,10 +2,11 @@
   "id": "opensearch",
   "kind": "service",
   "name": "OpenSearch",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "OpenSearch HTTP API: search, documents, indices, bulk and multi-search.",
   "abi": 2,
   "app": ">=4.0",
   "drivers": {"http": "1"},
-  "order": 8
+  "order": 8,
+  "transfer": "curl"
 }

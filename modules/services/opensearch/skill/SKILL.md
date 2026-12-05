@@ -37,6 +37,8 @@ POST
   `_msearch/template` take NDJSON, one record per line; the module adds the
   final newline. A body without Content-Type is sent as JSON, or NDJSON for
   those APIs.
+- Export curl / Import curl (Transfer panel) use `--request`, `--header` and
+  `--data-binary`; NDJSON bodies keep their lines and `application/x-ndjson`.
 
 Requests time out after 120 seconds and don't follow redirects or retry.
 Writes and deletes are sent as written, without confirmation.

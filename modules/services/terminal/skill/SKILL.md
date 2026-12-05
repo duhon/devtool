@@ -16,3 +16,4 @@ matches or `diff` with differences are ERROR too. Exit 0 is WARNING when the
 command wrote anything besides whitespace to stderr, or when detached background
 processes keep the output open. Debug shows the process answer with its exit
 `code` or `signal`, `stdout` and `stderr`.
+Export/Import turns a check into `ssh … 'command'` (or the bare command for a local shell target) and back.

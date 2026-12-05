@@ -11,6 +11,7 @@ pub mod layout;
 pub mod mql;
 pub mod payload;
 pub mod render;
+mod transfer;
 pub mod value;
 
 use config::Connection;
@@ -507,6 +508,14 @@ impl Module for Mongodb {
     fn schema(&self, check: &Check) -> Option<Value> {
         let (database, catalog) = self.catalog(check);
         (!catalog.collections.is_empty()).then(|| editor::schema(&database, &catalog))
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        transfer::export(check)
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        transfer::import(text)
     }
 }
 

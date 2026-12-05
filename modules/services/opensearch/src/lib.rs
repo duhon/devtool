@@ -8,7 +8,7 @@ pub mod schema;
 use serde_json::Value;
 use services_sdk::http::Request;
 use services_sdk::lang::rest::{self, Language, discovery::Discovery, highlight};
-use services_sdk::lang::{endpoint, key_value};
+use services_sdk::lang::{curl, endpoint, key_value};
 use services_sdk::{
     Check, Chunk, Cmd, Completions, DriverCall, Event, Fold, Line, Module, Rendered, Subscriptions,
 };
@@ -122,6 +122,62 @@ impl Module for OpenSearch {
 
     fn build(&self, check: &Check) -> Result<DriverCall, String> {
         Ok(request(check)?.call())
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        let request = request(check)?;
+        let mut lines = vec![
+            "curl".to_owned(),
+            format!("  --request {}", request.method),
+            format!("  --url {}", curl::quote(&request.url)),
+        ];
+        for (name, value) in &request.headers {
+            lines.push(format!(
+                "  --header {}",
+                curl::quote(&format!("{name}: {value}"))
+            ));
+        }
+        if let Some(body) = &request.body {
+            lines.push(format!("  --data-binary {}", curl::quote(body)));
+        }
+        Ok(lines.join(" \\\n"))
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        let command = curl::parse(text)?;
+        let mut sections = vec![format!("#target\n{}", command.url)];
+        if !command.method.eq_ignore_ascii_case("GET") {
+            sections.push(format!("#action\n{}", command.method));
+        }
+        let path = endpoint::path(&command.url).trim_end_matches('/');
+        let ndjson = NDJSON_APIS.iter().any(|api| path.ends_with(api));
+        // The module adds the Content-Type of a body on its own.
+        let implied = if ndjson {
+            "application/x-ndjson"
+        } else {
+            "application/json"
+        };
+        let headers: Vec<String> = command
+            .headers
+            .iter()
+            .filter(|(name, value)| {
+                !(name.eq_ignore_ascii_case("content-type") && value.eq_ignore_ascii_case(implied))
+            })
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect();
+        if !headers.is_empty() {
+            sections.push(format!("#metadata\n{}", headers.join("\n")));
+        }
+        if let Some(body) = command.body.as_deref().filter(|body| !body.is_empty()) {
+            let body = body.trim_end_matches('\n');
+            let body = if ndjson {
+                body.into()
+            } else {
+                curl::pretty(body)
+            };
+            sections.push(format!("#payload\n{body}"));
+        }
+        Ok(sections.join("\n"))
     }
 
     fn render(&self, chunk: &Chunk) -> Result<Rendered, String> {

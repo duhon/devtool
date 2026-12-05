@@ -1,15 +1,17 @@
 //! Apache ActiveMQ Artemis over its Jolokia management API: `#action` commands run as one or
-//! more Jolokia calls through the Host `http` driver, their rows shown as a table. Discovery
-//! reads the broker's queue and address names for `#action` completion.
+//! more Jolokia calls through the Host `http` driver, their rows shown as a table. A
+//! `stomp://` target sends and receives messages over STOMP through a Host `tcp` session
+//! instead. Discovery reads the broker's queue and address names for `#action` completion.
 
 pub mod action;
 pub mod jolokia;
 pub mod language;
+pub mod stomp;
 
 use jolokia::{Error, Reply, Request};
 use serde_json::{Map, Value, json};
-use services_sdk::lang::key_value;
 use services_sdk::lang::table::{self, Column, Format, Kind};
+use services_sdk::lang::{curl, key_value};
 use services_sdk::{
     Check, Cmd, Completions, Event, Failure, Line, Module, Rendered, Subscriptions, cmd, run,
 };
@@ -61,7 +63,9 @@ fn plan(check: &Check) -> Result<Plan, String> {
         ));
     }
     if words.len() != 1 {
-        return Err("#target must be the broker's http:// URL".into());
+        return Err(
+            "#target must be the broker's URL: http://host:8161 or stomp://host:61613".into(),
+        );
     }
     let action = check.text_of("action");
     let command = action
@@ -133,11 +137,15 @@ fn header_map(check: &Check) -> Map<String, Value> {
 }
 
 /// A request from resolved sections; the options are not resolved.
-fn request(mut resolved: Value, options: &Value) -> Result<Request, Error> {
+fn request(resolved: Value, options: &Value) -> Result<Request, Error> {
+    Request::parse(&with_options(resolved, options))
+}
+
+fn with_options(mut resolved: Value, options: &Value) -> Value {
     for (key, value) in options.as_object().into_iter().flatten() {
         resolved[key] = value.clone();
     }
-    Request::parse(&resolved)
+    resolved
 }
 
 /// The Jolokia calls of a command or discovery: the replies so far and the call in flight.
@@ -188,10 +196,18 @@ enum Stage {
         calls: Box<Calls>,
         format: Option<Format>,
     },
+    Stomp {
+        session: Box<stomp::Session>,
+        format: Option<Format>,
+    },
 }
 
 /// A command's grid as text: the columns with their kinds and the `Columns-*` overrides.
-fn render(request: &Request, grid: &Value, format: Option<Format>) -> Result<Rendered, String> {
+fn render(
+    overrides: &table::Options,
+    grid: &Value,
+    format: Option<Format>,
+) -> Result<Rendered, String> {
     let names: Vec<&str> = grid["columns"]
         .as_array()
         .into_iter()
@@ -208,7 +224,7 @@ fn render(request: &Request, grid: &Value, format: Option<Format>) -> Result<Ren
             Column::new(*name, kind)
         })
         .collect();
-    request.columns.apply(&mut columns)?;
+    overrides.apply(&mut columns)?;
     let rows: Vec<Vec<Value>> = grid["rows"]
         .as_array()
         .into_iter()
@@ -234,7 +250,11 @@ fn render(request: &Request, grid: &Value, format: Option<Format>) -> Result<Ren
 /// What a `Transform` gave back for a grid (`.` is `{columns, columnTypes, rows, warning?}`),
 /// as text: a grid, or an array of objects (columns from their keys), is a table; anything
 /// else is JSON.
-fn shaped(request: &Request, data: &Value, format: Option<Format>) -> Result<run::Answer, String> {
+fn shaped(
+    overrides: &table::Options,
+    data: &Value,
+    format: Option<Format>,
+) -> Result<run::Answer, String> {
     let Some((names, _)) = table::grid(data) else {
         let rendered = Rendered {
             text: serde_json::to_string_pretty(data).expect("JSON values serialize"),
@@ -252,7 +272,7 @@ fn shaped(request: &Request, data: &Value, format: Option<Format>) -> Result<run
     grid["columns"] = json!(names);
     let count = grid["rows"].as_array().map_or(0, Vec::len);
     Ok(run::Answer {
-        rendered: render(request, &grid, format)?,
+        rendered: render(overrides, &grid, format)?,
         status: Some(rows(count)),
     })
 }
@@ -274,7 +294,8 @@ pub struct Artemis {
     runs: BTreeMap<String, Stage>,
     /// The runs with a `Transform`, and those waiting for their grid back from it.
     transforms: BTreeSet<String>,
-    shaping: run::Shaping<(Box<Calls>, Option<Format>)>,
+    /// Runs waiting for their `Transform`: the `Columns-*` overrides and the format.
+    shaping: run::Shaping<(table::Options, Option<Format>)>,
     /// `(connection, names)` of discovered brokers, the most recent last.
     discovered: Vec<(String, Value)>,
     /// Connections discovered or tried and when, so hints do not retry them for [`CACHE_MS`].
@@ -346,11 +367,40 @@ impl Artemis {
             return vec![];
         };
         let (mut calls, format) = match (stage, step) {
+            (
+                Stage::Stomp {
+                    mut session,
+                    format,
+                },
+                step,
+            ) => {
+                let acts = match step {
+                    "tcp" => session.reply(result),
+                    step => match step.strip_prefix("wait:").and_then(|n| n.parse().ok()) {
+                        Some(number) => session.timer(number),
+                        None => vec![],
+                    },
+                };
+                return self.acted(run, session, format, acts);
+            }
             (Stage::Resolving { options, format }, "resolve") => {
                 let resolved = match run::resolved_value(result) {
                     Ok(resolved) => resolved,
                     Err(error) => return vec![cmd::fail(run, &error, &Value::Null)],
                 };
+                if stomp::is_stomp(resolved["url"].as_str().unwrap_or_default()) {
+                    return match stomp::Request::parse(&with_options(resolved, &options)) {
+                        Ok(request) => {
+                            let call = request.session().call();
+                            let mut session = Box::new(stomp::Session::new(request));
+                            let acts = session.start();
+                            let mut cmds = vec![cmd::driver(format!("{run}:tcp"), &call)];
+                            cmds.extend(self.acted(run, session, format, acts));
+                            cmds
+                        }
+                        Err(error) => vec![cmd::fail(run, &error, &Value::Null)],
+                    };
+                }
                 match request(resolved, &options) {
                     Ok(request) => (Box::new(Calls::new(request)), format),
                     Err(error) => return vec![cmd::fail(run, error.message(), &Value::Null)],
@@ -380,25 +430,100 @@ impl Artemis {
                 error.message(),
                 &jolokia::debugged(&error, debug),
             )],
-            Ok(grid) if self.transforms.remove(run) => {
+            Ok(grid) => {
                 if let Some(warning) = grid.get("warning") {
                     debug["warning"] = warning.clone();
                 }
-                vec![self.shaping.hand(run, &grid, debug, (calls, format))]
+                self.done(run, grid, debug, calls.request.columns.clone(), format)
             }
-            Ok(grid) => match render(&calls.request, &grid, format) {
-                Ok(rendered) => {
-                    if let Some(warning) = grid.get("warning") {
-                        debug["warning"] = warning.clone();
-                    }
-                    let count = grid["rows"].as_array().map_or(0, Vec::len);
-                    vec![
-                        cmd::run_status(run, &rows(count)),
-                        cmd::result(run, &rendered, &debug),
-                    ]
+        }
+    }
+
+    /// The grid of a run: shaped by its `Transform`, or shown as a table.
+    fn done(
+        &mut self,
+        run: &str,
+        grid: Value,
+        debug: Value,
+        overrides: table::Options,
+        format: Option<Format>,
+    ) -> Vec<Cmd> {
+        if self.transforms.remove(run) {
+            return vec![self.shaping.hand(run, &grid, debug, (overrides, format))];
+        }
+        match render(&overrides, &grid, format) {
+            Ok(rendered) => {
+                let count = grid["rows"].as_array().map_or(0, Vec::len);
+                vec![
+                    cmd::run_status(run, &rows(count)),
+                    cmd::result(run, &rendered, &debug),
+                ]
+            }
+            Err(error) => vec![cmd::fail(run, &error, &debug)],
+        }
+    }
+
+    /// The commands of what a STOMP session asked for; it stays the run's stage until done.
+    fn acted(
+        &mut self,
+        run: &str,
+        session: Box<stomp::Session>,
+        format: Option<Format>,
+        acts: Vec<stomp::Act>,
+    ) -> Vec<Cmd> {
+        let tcp = format!("{run}:tcp");
+        let mut cmds = vec![];
+        for act in acts {
+            match act {
+                stomp::Act::Write(bytes) => cmds.push(cmd::write(&tcp, &bytes)),
+                stomp::Act::Wait(number, ms) => {
+                    cmds.push(cmd::timer(format!("{run}:wait:{number}"), ms));
                 }
-                Err(error) => vec![cmd::fail(run, &error, &debug)],
-            },
+                stomp::Act::Output(text) => cmds.push(cmd::output(run, &text)),
+                stomp::Act::Done(result) => {
+                    cmds.push(cmd::cancel(&tcp));
+                    let debug = session.debug();
+                    match result {
+                        Ok(grid) => cmds.extend(self.done(
+                            run,
+                            grid,
+                            debug,
+                            session.request.columns.clone(),
+                            format,
+                        )),
+                        Err(error) => cmds.push(cmd::fail(run, &error, &debug)),
+                    }
+                    return cmds;
+                }
+            }
+        }
+        self.runs
+            .insert(run.to_owned(), Stage::Stomp { session, format });
+        cmds
+    }
+
+    /// A run's tcp session closed.
+    fn ended(&mut self, tag: &str) -> Vec<Cmd> {
+        let Some((run, "tcp")) = self
+            .owner(tag)
+            .as_ref()
+            .map(|(r, s)| (r.clone(), s.as_str()))
+        else {
+            return vec![];
+        };
+        match self.runs.remove(&run) {
+            Some(Stage::Stomp {
+                mut session,
+                format,
+            }) => {
+                let acts = session.ended();
+                self.acted(&run, session, format, acts)
+            }
+            Some(stage) => {
+                self.runs.insert(run, stage);
+                vec![]
+            }
+            None => vec![],
         }
     }
 
@@ -415,6 +540,12 @@ impl Artemis {
     }
 
     fn discover(&mut self, check: &Check) -> Vec<Cmd> {
+        if stomp::is_stomp(check.text_of("target")) {
+            return vec![cmd::status(
+                "Discovery · WARNING · Discovery needs the web console: http://host:8161",
+                "warning",
+            )];
+        }
         if !discoverable(check) {
             return vec![cmd::status(
                 "Discovery · WARNING · Invalid or incomplete service address for discovery",
@@ -527,8 +658,8 @@ impl Artemis {
         if self.shaping.owns(tag) {
             return self
                 .shaping
-                .reply(tag, result, |(calls, format), data| {
-                    shaped(&calls.request, &data, format)
+                .reply(tag, result, |(overrides, format), data| {
+                    shaped(&overrides, &data, format)
                 })
                 .unwrap_or_default();
         }
@@ -558,11 +689,15 @@ impl Module for Artemis {
             }
             Event::Reply { tag, result } => self.reply(&tag, result),
             Event::Cancel { tag } => {
-                self.runs.remove(&tag);
+                let stage = self.runs.remove(&tag);
                 self.transforms.remove(&tag);
                 self.shaping.cancel(&tag);
-                vec![]
+                match stage {
+                    Some(Stage::Stomp { .. }) => vec![cmd::cancel(&format!("{tag}:tcp"))],
+                    _ => vec![],
+                }
             }
+            Event::End { tag } => self.ended(&tag),
             Event::Hints { check, .. } => self.hints(&check),
             Event::Discover(check) => self.discover(&check),
             _ => vec![],
@@ -577,6 +712,53 @@ impl Module for Artemis {
             discover: true,
             ..Subscriptions::default()
         }
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        let plan = plan(check)?;
+        if stomp::is_stomp(plan.sections["url"].as_str().unwrap_or_default()) {
+            return Err("A STOMP check does not export as curl; only JOLOKIA does".into());
+        }
+        request(plan.sections, &Value::Null)
+            .map_err(|error| error.message().to_owned())?
+            .curl()
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        let command = curl::parse(text)?;
+        let url = url::Url::parse(&command.url)
+            .map_err(|_| format!("Invalid URL in the curl command: {}", command.url))?;
+        let origin = url.origin().ascii_serialization();
+        let mut target = url.clone();
+        if url.path() == jolokia::PATH && url.query().is_none() {
+            target.set_path("");
+        }
+        let target = target.as_str().trim_end_matches('/').to_owned();
+        let body = command
+            .body
+            .as_deref()
+            .filter(|body| !body.trim().is_empty())
+            .ok_or("A Jolokia curl command needs a JSON body (--data)")?;
+        if serde_json::from_str::<Value>(body).is_err() {
+            return Err("The curl body is not a Jolokia JSON request".into());
+        }
+        let headers: Vec<String> = command
+            .headers
+            .iter()
+            .filter(|(name, value)| {
+                let default = |known: &str| value.eq_ignore_ascii_case(known);
+                !(name.eq_ignore_ascii_case("content-type") && default("application/json")
+                    || name.eq_ignore_ascii_case("accept") && default("application/json")
+                    || name.eq_ignore_ascii_case("origin") && *value == origin)
+            })
+            .map(|(name, value)| format!("{name}: {value}"))
+            .collect();
+        let mut sections = vec![format!("#target\n{target}"), "#action\nJOLOKIA".into()];
+        if !headers.is_empty() {
+            sections.push(format!("#metadata\n{}", headers.join("\n")));
+        }
+        sections.push(format!("#payload\n{}", curl::pretty(body)));
+        Ok(sections.join("\n"))
     }
 
     fn highlight(

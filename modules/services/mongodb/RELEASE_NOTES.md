@@ -1,5 +1,9 @@
 # MongoDB module release notes
 
+## 1.3.0
+
+- Export/Import as `mongosh` in the Transfer panel: `find`, `aggregate` and `countDocuments` as shell calls, other commands as `db.runCommand`.
+
 ## 1.2.0
 
 - `Transform: {{$name(args)}}` in `#options`: the module hands its driver answer to the Transform and shows what comes back.

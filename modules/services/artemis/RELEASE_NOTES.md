@@ -1,5 +1,14 @@
 # Artemis module release notes
 
+## 6.3.0
+
+- STOMP: a `stomp://user:password@host:61613` target (`stomp+ssl://` with TLS) sends and receives over STOMP 1.2 instead of the web console. SEND, PUBLISH and RECEIVE work over it; the management commands and BROWSE still need `http://`.
+- `SUBSCRIBE /address [WHERE selector]` (STOMP only) streams the messages published to an address as JSON lines until the run is stopped.
+
+## 6.2.0
+
+- Export/Import as curl in the Transfer panel: a `JOLOKIA` check exports as the one POST it sends; other commands make several dependent calls and are not exported. An imported curl becomes a `JOLOKIA` check.
+
 ## 6.1.0
 
 - `Transform: {{$name(args)}}` in `#options` works here: `.` is `{columns, columnTypes, rows}` of the action; an array of objects or `{columns, rows}` shows as a table, anything else as JSON.

@@ -6,15 +6,18 @@ use base64::Engine;
 use serde_json::{Map, Value, json};
 use services_sdk::Failure;
 use services_sdk::http;
+use services_sdk::lang::curl;
 use services_sdk::lang::table::{self, Column, Kind};
 
 const DOMAIN: &str = "org.apache.activemq.artemis";
-const JOLOKIA_PATH: &str = "/console/jolokia";
+pub const PATH: &str = "/console/jolokia";
 const CALL_TIMEOUT_MS: u64 = 30_000;
 /// Characters (text) or bytes (bytes body) of a message body the broker returns over
 /// management by default (`management-message-attribute-size-limit`).
 const BODY_LIMIT: usize = 256;
-const MASK: &str = "******";
+pub(crate) const MASK: &str = "******";
+const SUBSCRIBE_STOMP: &str =
+    "SUBSCRIBE needs a STOMP target: #target stomp://user:password@host:61613";
 const SEND: &str =
     "sendMessage(java.util.Map,int,java.lang.String,boolean,java.lang.String,java.lang.String)";
 /// `sendMessage` type of a text message.
@@ -180,7 +183,7 @@ fn list_of(command: Command) -> Option<&'static List> {
     }
 }
 
-fn column_names(command: Command) -> Vec<&'static str> {
+pub(crate) fn column_names(command: Command) -> Vec<&'static str> {
     if let Some(list) = list_of(command) {
         return list.fields.iter().map(|field| field.0).collect();
     }
@@ -222,7 +225,7 @@ pub fn target(url: &str) -> Result<Target> {
     let parsed = url::Url::parse(url).map_err(|_| invalid())?;
     if !matches!(parsed.scheme(), "http" | "https") {
         return Err(Error::new(
-            "The Artemis target is the broker's web console URL: http://host:8161",
+            "The Artemis target is the broker's web console URL, http://host:8161, or its STOMP acceptor, stomp://host:61613",
         ));
     }
     if parsed.host_str().is_none_or(str::is_empty) {
@@ -239,7 +242,7 @@ pub fn target(url: &str) -> Result<Target> {
     let _ = jolokia.set_password(None);
     jolokia.set_fragment(None);
     if matches!(parsed.path(), "" | "/") {
-        jolokia.set_path(JOLOKIA_PATH);
+        jolokia.set_path(PATH);
     }
     let mut shown = parsed.clone();
     if parsed.password().is_some() {
@@ -285,6 +288,9 @@ impl Request {
         let action = action::parse(&written).map_err(Error::new)?;
         let command = action.command;
         let name = command.name();
+        if command == Command::Subscribe {
+            return Err(Error::new(SUBSCRIBE_STOMP));
+        }
         let mut headers = Map::new();
         headers.insert("Content-Type".into(), json!("application/json"));
         headers.insert("Accept".into(), json!("application/json"));
@@ -349,6 +355,31 @@ impl Request {
         })
     }
 
+    /// The one POST a JOLOKIA command sends, as a `curl` command. The other commands look
+    /// broker, queue and address names up first, so no single call stands for them.
+    pub fn curl(&self) -> std::result::Result<String, String> {
+        let command = self.action.command;
+        if command != Command::Jolokia {
+            return Err(format!(
+                "{} makes several Jolokia calls that depend on each other; only JOLOKIA exports as curl",
+                command.name()
+            ));
+        }
+        serde_json::from_str::<Value>(&self.body)
+            .map_err(|error| format!("JOLOKIA takes a JSON request in #payload: {error}"))?;
+        let headers: Vec<(String, String)> = self
+            .headers
+            .iter()
+            .map(|(name, value)| (name.clone(), string(value)))
+            .collect();
+        Ok(curl::export(
+            "POST",
+            &self.target.jolokia,
+            &headers,
+            self.body.trim(),
+        ))
+    }
+
     fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .iter()
@@ -395,7 +426,7 @@ impl Request {
     }
 }
 
-fn grid(columns: &[&str], types: Value, rows: Vec<Value>) -> Value {
+pub(crate) fn grid(columns: &[&str], types: Value, rows: Vec<Value>) -> Value {
     json!({"columns":columns,"columnTypes":types,"resultCount":rows.len(),"rows":rows})
 }
 
@@ -424,6 +455,7 @@ pub fn run(request: &Request, replies: &[Reply], started: f64) -> (Result<Value>
         Command::Retry => retry(&mut jolokia, request),
         Command::Pause | Command::Resume => pause(&mut jolokia, request),
         Command::Jolokia => raw(&mut jolokia, request),
+        Command::Subscribe => Err(Error::new(SUBSCRIBE_STOMP)),
     };
     let debug = jolokia.debug();
     (result, debug)
@@ -889,7 +921,7 @@ fn messages(value: Value) -> Result<Vec<Value>> {
     }
 }
 
-fn message_grid(rows: Vec<Value>) -> Value {
+pub(crate) fn message_grid(rows: Vec<Value>) -> Value {
     grid(
         &MESSAGE_COLUMNS,
         json!({"timestamp":"datetime","body":"json","properties":"json","headers":"json"}),
@@ -1202,7 +1234,7 @@ fn message_row(message: &Value) -> Value {
 }
 
 /// Milliseconds since the epoch as `2024-05-01T12:30:00.000Z`.
-fn utc(ms: i64) -> String {
+pub(crate) fn utc(ms: i64) -> String {
     let (days, ms) = (ms.div_euclid(86_400_000), ms.rem_euclid(86_400_000));
     // Howard Hinnant's civil_from_days.
     let z = days + 719_468;

@@ -405,3 +405,38 @@ fn stale_discovery_is_served_and_refreshed_by_the_next_hint() {
     }));
     assert!(offered(&mut module));
 }
+
+#[test]
+fn valkey_cli_export_and_import() {
+    use services_sdk::Module;
+    let module = services_module_valkey::Valkey::default();
+    let text = "#target\nrediss://app:p%40ss@db.example:6380/2\n#action\nSET game:1 \"it's here\"";
+    let command = module.export(&check(text)).unwrap();
+    assert_eq!(
+        command,
+        "valkey-cli \\\n  --host 'db.example' \\\n  --port 6380 \\\n  --user 'app' \\\n  --pass 'p@ss' \\\n  -n 2 \\\n  --tls \\\n  SET 'game:1' 'it'\\''s here'"
+    );
+    assert_eq!(
+        module.import(&command).unwrap(),
+        "#target\nrediss://app:p%40ss@db.example:6380/2\n#action\nSET game:1 'it'\\''s here'"
+    );
+    assert_eq!(
+        module
+            .import("REDISCLI_AUTH=pw redis-cli -h db.example -p 6379 -n 0 GET game:1")
+            .unwrap(),
+        "#target\nredis://:pw@db.example:6379\n#action\nGET game:1"
+    );
+    assert_eq!(
+        module
+            .import("valkey-cli -u rediss://u:p@db.example/1 SUBSCRIBE news")
+            .unwrap(),
+        "#target\nrediss://u:p@db.example/1\n#action\nSUBSCRIBE news"
+    );
+    assert!(module.import("curl x").is_err());
+    assert!(module.import("valkey-cli -h db.example").is_err());
+    assert!(
+        module
+            .export(&check("#target\nredis://db.example\n#action"))
+            .is_err()
+    );
+}

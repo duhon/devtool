@@ -1,3 +1,7 @@
+## 2.2.0
+
+- Export/Import as `valkey-cli` in the Transfer panel, with long flags; a CA certificate is passed through process substitution.
+
 ## 2.1.0
 
 - `Transform: {{$name(args)}}` in `#options` works here: `.` is the decoded reply; a string shows as text, anything else as JSON. A stopped `SUBSCRIBE` is transformed as text.

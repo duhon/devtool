@@ -1,7 +1,7 @@
 //! The gRPC service: a `#target` (`grpc[s]://target/package.Service/Method`), metadata
 //! `#metadata`, an optional `#proto` and a JSON `#payload`, called through the Host `grpc`
 //! driver. Without `#proto` the descriptors come from server reflection, asked while the
-//! check is edited; the response prints as JSON. `grpcurl` command lines are imported and
+//! check is edited or, when they are missing, by its run; the response prints as JSON. `grpcurl` command lines are imported and
 //! exported.
 
 pub mod proto;
@@ -314,6 +314,9 @@ pub struct Grpc {
     waiting: Option<(Server, Goal)>,
     /// Runs resolving their variables: the check and its descriptors.
     resolving: BTreeMap<String, (Check, DescriptorPool)>,
+    /// Runs waiting for reflection to load their descriptors: the run, its check and the
+    /// server and service asked for.
+    awaiting: Vec<(String, Check, Server, String)>,
     calls: OneCall,
 }
 
@@ -474,7 +477,24 @@ impl Grpc {
     /// A run: the descriptors must be known; the endpoint, metadata and message are
     /// resolved when it starts.
     fn run(&mut self, run: String, check: Check) -> Vec<Cmd> {
-        let pool = match run::no_options(&check, "gRPC").and_then(|()| self.pool(&check)) {
+        if let Err(error) = run::no_options(&check, "gRPC") {
+            return vec![cmd::fail(&run, &error, &Value::Null)];
+        }
+        // A check that was never edited here (one the Agent runs) has no descriptors yet:
+        // the run asks reflection for them and goes on when it answers.
+        if check.text_of("proto").trim().is_empty() {
+            let (target, service, _) = parse_endpoint(check.text_of("target"));
+            let server = server(&check, &target);
+            if !service.is_empty()
+                && discoverable(&target)
+                && self.known_pool(&server, &service).is_none()
+            {
+                let start = self.start(server.clone(), Goal::Service(service.clone()), true);
+                self.awaiting.push((run, check, server, service));
+                return start;
+            }
+        }
+        let pool = match self.pool(&check) {
             Ok(pool) => pool,
             Err(error) => return vec![cmd::fail(&run, &error, &Value::Null)],
         };
@@ -610,6 +630,15 @@ impl Grpc {
         };
         if !run.loud {
             cmds.retain(|cmd| cmd.name != "status.set");
+        }
+        if let Goal::Service(service) = &run.goal {
+            let (ready, awaiting): (Vec<_>, Vec<_>) = std::mem::take(&mut self.awaiting)
+                .into_iter()
+                .partition(|(_, _, server, name)| *server == run.server && name == service);
+            self.awaiting = awaiting;
+            for (tag, check, _, _) in ready {
+                cmds.extend(self.run(tag, check));
+            }
         }
         if self.runs.is_empty()
             && let Some((server, goal)) = self.waiting.take()
@@ -930,6 +959,7 @@ impl Module for Grpc {
             }
             Event::Cancel { tag } => {
                 self.resolving.remove(&tag);
+                self.awaiting.retain(|(run, ..)| *run != tag);
                 self.calls.cancel(&tag);
                 vec![]
             }

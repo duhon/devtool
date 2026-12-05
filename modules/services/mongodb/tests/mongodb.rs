@@ -425,3 +425,56 @@ fn highlighting_styles_the_sections_and_the_response() {
     );
     assert!(out[8].tokens.iter().any(|t| t.kind.contains("property")));
 }
+
+#[test]
+fn mongosh_export_and_import() {
+    use services_sdk::Module;
+    let module = services_module_mongodb::Mongodb::default();
+    let text = "#target\nmongodb://app:secret@db.example:27017/shop\n#collection\nitems\n#action\nfind\n#payload\n{\"filter\": {\"qty\": {\"$gt\": 2}}, \"projection\": {\"name\": 1}, \"sort\": {\"name\": 1}, \"limit\": 5}";
+    let command = module.export(&common::check(text)).unwrap();
+    assert_eq!(
+        command,
+        "mongosh 'mongodb://app:secret@db.example:27017/shop' \\\n  --quiet \\\n  --eval 'db.items.find({\"qty\":{\"$gt\":2}}, {\"name\":1}).sort({\"name\":1}).limit(5)'"
+    );
+    assert_eq!(
+        module.import(&command).unwrap(),
+        "#target\nmongodb://app:secret@db.example:27017/shop\n#collection\nitems\n#action\nfind\n#payload\n{\n  \"filter\": {\n    \"qty\": {\n      \"$gt\": 2\n    }\n  },\n  \"projection\": {\n    \"name\": 1\n  },\n  \"sort\": {\n    \"name\": 1\n  },\n  \"limit\": 5\n}"
+    );
+
+    let update = "#target\nmongodb://db.example/shop\n#collection\nitems\n#action\nupdate\n#payload\n{\"filter\": {\"_id\": {\"$oid\": \"65f0c0ffee0000000000000a\"}}, \"update\": {\"$set\": {\"qty\": 1}}}";
+    let command = module.export(&common::check(update)).unwrap();
+    assert!(command.contains("db.runCommand({\n"), "{command}");
+    assert!(
+        command.contains("ObjectId(\"65f0c0ffee0000000000000a\")"),
+        "{command}"
+    );
+    let imported = module.import(&command).unwrap();
+    assert!(imported.contains("#collection\nitems\n#action\nupdate\n#payload\n"));
+    assert!(imported.contains("\"updates\""));
+    assert_eq!(module.export(&common::check(&imported)).unwrap(), command);
+
+    assert_eq!(
+        module
+            .import("mongosh --host db.example --port 27018 -u app -p 's3' --authenticationDatabase admin shop --eval \"db.getCollection('my-items').countDocuments({a: 1})\"")
+            .unwrap(),
+        "#target\nmongodb://app:s3@db.example:27018/shop?authSource=admin\n#collection\nmy-items\n#action\ncountDocuments\n#payload\n{\n  \"filter\": {\n    \"a\": 1\n  }\n}"
+    );
+    assert!(
+        module
+            .import("mongosh 'mongodb://db.example' --eval 'db.items.find()'")
+            .is_err()
+    );
+    assert!(
+        module
+            .import("mongosh 'mongodb://db.example/shop'")
+            .is_err()
+    );
+    assert!(module.import("mongo x --eval 1").is_err());
+    assert!(
+        module
+            .export(&common::check(
+                "#target\nmongodb://db.example/shop\n#action\nfind"
+            ))
+            .is_err()
+    );
+}

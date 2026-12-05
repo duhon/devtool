@@ -1,6 +1,7 @@
 pub mod action;
 mod language;
 mod render;
+mod transfer;
 
 use action::{Defaults, Format, Plan, Source};
 use kafka_contract::{
@@ -1067,6 +1068,14 @@ impl Module for Kafka {
 
     fn fold(&self, check: &Check) -> Vec<services_sdk::Fold> {
         services_sdk::lang::table::folds(&check.text, &check.columns)
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        transfer::export(check)
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        transfer::import(text)
     }
 }
 

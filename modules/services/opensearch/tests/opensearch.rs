@@ -521,3 +521,47 @@ fn header_hints_lead_with_the_module_ones_and_skip_used_names() {
     let headers = inserts(&complete(&module, &typed));
     assert!(!headers.iter().any(|text| text.starts_with("Content-Type:")));
 }
+
+#[test]
+fn a_search_exports_as_curl_and_imports_back() {
+    let module = OpenSearch::default();
+    let text = "#target\nhttps://opensearch.example:9200/items/_search\n#action\nGET\n#metadata\nAuthorization: Basic fixture\n#payload\n{\n  \"query\": {\n    \"match_all\": {}\n  }\n}";
+    let curl = module.export(&check(text)).unwrap();
+    assert_eq!(
+        curl,
+        "curl \\
+  --request GET \\
+  --url 'https://opensearch.example:9200/items/_search' \\
+  --header 'Authorization: Basic fixture' \\
+  --header 'Content-Type: application/json' \\
+  --data-binary '{
+  \"query\": {
+    \"match_all\": {}
+  }
+}'"
+    );
+    let imported = text.replace("#action\nGET\n", "");
+    assert_eq!(module.import(&curl).unwrap(), imported);
+    let one_line = "curl -X GET https://opensearch.example:9200/items/_search -H 'Authorization: Basic fixture' -d '{\"query\":{\"match_all\":{}}}'";
+    assert_eq!(module.import(one_line).unwrap(), imported);
+}
+
+#[test]
+fn bulk_keeps_its_ndjson_lines_and_media_type() {
+    let module = OpenSearch::default();
+    let text = "#target\nhttps://opensearch.example:9200/items/_bulk\n#action\nPOST\n#payload\n{\"index\":{\"_id\":\"1\"}}\n{\"name\":\"a\"}";
+    let curl = module.export(&check(text)).unwrap();
+    assert_eq!(
+        curl,
+        "curl \\
+  --request POST \\
+  --url 'https://opensearch.example:9200/items/_bulk' \\
+  --header 'Content-Type: application/x-ndjson' \\
+  --data-binary '{\"index\":{\"_id\":\"1\"}}
+{\"name\":\"a\"}
+'"
+    );
+    assert_eq!(module.import(&curl).unwrap(), text);
+    assert!(module.export(&check("#target\nnot-a-url")).is_err());
+    assert!(module.import("wget x").is_err());
+}

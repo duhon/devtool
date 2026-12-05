@@ -85,6 +85,8 @@ Scan-Limit, not a broker query. A filtered run can return fewer than LIMIT.
 JSON output preserves key/value/header bytes as base64 and offsets as decimal
 strings. Table/vertical output decodes UTF-8 and JSON for display.
 
+Export/Import `kcat` covers BROKERS, TOPICS, DESCRIBE, READ, TAIL and PRODUCE (no WHERE, one partition); the other commands have no kcat equivalent.
+
 Stop does not undo queued production or an admin write. Unknown delivery means
 the record may have been written. An offset outside retention must fail, not
 reset silently.

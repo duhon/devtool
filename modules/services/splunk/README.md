@@ -2,6 +2,9 @@
 
 The Splunk service: SPL searches over the export API through the host's `http` driver.
 
+Export curl / Import curl turn a search into the export call (`--data-urlencode` search,
+`earliest_time`, `latest_time`, `preview`) and back; Count, Offset, Format and Columns-* stay local.
+
 Splunk API calls share a per-server queue keyed by URL origin (scheme, host and
 port), independent of the check, session, app or credentials. The module paces
 through the Kernel: a shared lock per origin (`cmd::lock`, Web Locks between the App's

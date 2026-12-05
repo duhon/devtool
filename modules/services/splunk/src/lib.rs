@@ -5,6 +5,7 @@ pub mod export;
 pub mod language;
 pub mod logfmt;
 mod search;
+pub mod transfer;
 
 use services_sdk::{
     Check, Cmd, Completions, Event, Failure, Line, Module, Subscriptions, cmd, run,
@@ -102,6 +103,14 @@ impl Module for Splunk {
         columns: &[services_sdk::LineColumns],
     ) -> Vec<Line> {
         language::highlight(state, lines, columns)
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        transfer::export(check)
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        transfer::import(text)
     }
 
     fn fold(&self, check: &Check) -> Vec<services_sdk::Fold> {

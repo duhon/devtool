@@ -1,5 +1,9 @@
 # MySQL module release notes
 
+## 4.3.0
+
+- Export/Import as the `mysql` client in the Transfer panel, with long flags; the password goes in `MYSQL_PWD`.
+
 ## 4.2.0
 
 - `Transform: {{$name(args)}}` in `#options`: the module hands its driver answer to the Transform and shows what comes back.

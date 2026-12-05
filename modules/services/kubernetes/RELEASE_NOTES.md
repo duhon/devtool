@@ -1,5 +1,10 @@
 # Kubernetes module release notes
 
+## 1.1.0
+
+- Export/Import as `kubectl` in the Transfer panel, with long flags; `apply` exports as server-side apply with the object as a heredoc.
+- The Agent skill describes every verb, `#metadata`, the payload and `#options`.
+
 ## 1.0.0
 
 - A WebAssembly module for Services DevTools that runs kubectl-style verbs through the host

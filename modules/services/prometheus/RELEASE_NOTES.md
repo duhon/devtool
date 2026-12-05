@@ -1,3 +1,7 @@
+## 0.4.0
+
+- Export/Import as curl in the Transfer panel (`/api/v1/query` or `query_range`); relative times are exported as the absolute timestamps the module sends.
+
 ## 0.3.0
 
 Completion follows the query (aggregations, ranges, operators, matching modifiers and

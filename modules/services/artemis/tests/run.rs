@@ -211,7 +211,7 @@ fn checks_fail_before_any_call() {
         ),
         (
             "#target\nhttp://broker:8161\n#action\nLIST",
-            "#action starts with a command: QUEUES, ADDRESSES, CONSUMERS, BROWSE, RECEIVE, SEND, PUBLISH, PURGE, MOVE, RETRY, PAUSE, RESUME, JOLOKIA",
+            "#action starts with a command: QUEUES, ADDRESSES, CONSUMERS, BROWSE, RECEIVE, SEND, PUBLISH, PURGE, MOVE, RETRY, PAUSE, RESUME, JOLOKIA, SUBSCRIBE",
         ),
         (
             "#target\nhttp://broker:8161\n#action\nBROWSE /orders\n#payload\nx",
@@ -330,4 +330,196 @@ fn discovery_feeds_action_completion() {
             .any(|item| item.label.contains("orders")),
         "{completions:?}"
     );
+}
+
+/// A chunk of the tcp session with `frames` as the broker sends them.
+fn chunk(frames: &str) -> Value {
+    use base64::Engine;
+    json!({"chunkBase64": base64::engine::general_purpose::STANDARD.encode(frames)})
+}
+
+/// The frame a `driver.write` sends.
+fn written(cmd: &(String, String, Value)) -> String {
+    use base64::Engine;
+    assert_eq!(cmd.1, "driver.write", "{cmd:?}");
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(cmd.2["dataBase64"].as_str().unwrap())
+        .unwrap();
+    String::from_utf8(bytes).unwrap()
+}
+
+const TCP: &str = "console:artemis:1:tcp";
+
+/// Runs `text` against a `stomp://` target and logs in.
+fn stomp(module: &Module, text: &str) -> Cmds {
+    let cmds = module.run(text);
+    let cmds = module.resolve(&cmds, &[("host", "broker")]);
+    assert_eq!(
+        names(&cmds),
+        [
+            (TCP, "driver.stream"),
+            ("console:artemis:1:wait:1", "timer.after")
+        ]
+    );
+    let request = &cmds[0].2["request"];
+    assert_eq!(
+        (&request["host"], &request["port"], &request["session"]),
+        (&json!("broker"), &json!(61613), &json!(true))
+    );
+    let cmds = module.reply(TCP, json!({"connected": {"remote": null}}));
+    assert_eq!(
+        written(&cmds[0]),
+        "CONNECT\naccept-version:1.2\nhost:broker\nheart-beat:0,0\nlogin:user\npasscode:secret\n\n\0"
+    );
+    module.reply(TCP, chunk("CONNECTED\nversion:1.2\n\n\0"))
+}
+
+#[test]
+fn stomp_send_waits_for_the_receipt() {
+    let module = Module::default();
+    let cmds = stomp(
+        &module,
+        "#target\nstomp://user:secret@{{:host}}\n#action\nSEND /orders SET tenant = 't:1'\n#payload\nhello",
+    );
+    assert_eq!(
+        written(&cmds[0]),
+        "SEND\ndestination:orders\ndestination-type:ANYCAST\npersistent:true\ntenant:t\\c1\nreceipt:sent\n\nhello\0"
+    );
+    assert_eq!(cmds[1].1, "timer.after");
+    let cmds = module.reply(TCP, chunk("RECEIPT\nreceipt-id:sent\n\n\0"));
+    assert_eq!(
+        names(&cmds),
+        [
+            (TCP, "driver.cancel"),
+            (RUN, "status.set"),
+            (RUN, "run.result")
+        ]
+    );
+    let result = &cmds[2].2;
+    assert!(result["body"].as_str().unwrap().contains("orders"));
+    let debug = result["debug"].to_string();
+    assert!(debug.contains("stomp://user:******@broker") && !debug.contains("secret"));
+}
+
+#[test]
+fn stomp_receive_acknowledges_up_to_the_limit_then_disconnects() {
+    let module = Module::default();
+    let cmds = stomp(
+        &module,
+        "#target\nstomp://user:secret@{{:host}}\n#action\nRECEIVE /orders WHERE tenant = 't1' LIMIT 2",
+    );
+    assert_eq!(
+        written(&cmds[0]),
+        "SUBSCRIBE\nid:1\ndestination:orders\ndestination-type:ANYCAST\nack:client-individual\nselector:tenant = 't1'\nreceipt:subscribed\n\n\0"
+    );
+    let cmds = module.reply(TCP, chunk("RECEIPT\nreceipt-id:subscribed\n\n\0"));
+    assert_eq!(names(&cmds), [("console:artemis:1:wait:3", "timer.after")]);
+    let cmds = module.reply(
+        TCP,
+        chunk("MESSAGE\nmessage-id:7\nack:a7\ntimestamp:1714566600000\ndestination:orders\ntenant:t1\n\n{\"n\":1}\0"),
+    );
+    assert_eq!(written(&cmds[0]), "ACK\nid:a7\n\n\0");
+    assert_eq!(cmds[1].0, "console:artemis:1:wait:4");
+    assert!(
+        module
+            .reply("console:artemis:1:wait:3", json!(null))
+            .is_empty()
+    );
+    let cmds = module.reply("console:artemis:1:wait:4", json!(null));
+    assert_eq!(written(&cmds[0]), "DISCONNECT\nreceipt:bye\n\n\0");
+    let cmds = module.reply(TCP, chunk("RECEIPT\nreceipt-id:bye\n\n\0"));
+    assert_eq!(
+        names(&cmds),
+        [
+            (TCP, "driver.cancel"),
+            (RUN, "status.set"),
+            (RUN, "run.result")
+        ]
+    );
+    assert_eq!(cmds[1].2["text"], "1 row");
+    let body = cmds[2].2["body"].as_str().unwrap();
+    assert!(
+        body.contains("2024-05-01T12:30:00.000Z") && body.contains("tenant"),
+        "{body}"
+    );
+}
+
+#[test]
+fn stomp_subscribe_streams_until_stopped() {
+    let module = Module::default();
+    let cmds = stomp(
+        &module,
+        "#target\nstomp://user:secret@{{:host}}\n#action\nSUBSCRIBE /events",
+    );
+    assert!(written(&cmds[0]).contains("destination-type:MULTICAST\nack:auto\n"));
+    let cmds = module.reply(
+        TCP,
+        chunk("RECEIPT\nreceipt-id:subscribed\n\n\0MESSAGE\nmessage-id:1\ndestination:events\n\nh"),
+    );
+    assert_eq!(names(&cmds), [(RUN, "run.output")]);
+    assert_eq!(
+        cmds[0].2["text"],
+        "{\"type\":\"subscribed\",\"address\":\"events\"}\n"
+    );
+    let cmds = module.reply(TCP, chunk("i\0\n"));
+    assert_eq!(names(&cmds), [(RUN, "run.output")]);
+    assert!(
+        cmds[0].2["text"]
+            .as_str()
+            .unwrap()
+            .contains("\"body\":\"hi\"")
+    );
+    assert!(
+        module
+            .reply("console:artemis:1:wait:2", json!(null))
+            .is_empty()
+    );
+    let cmds = module.send(services_sdk::wire::event::Kind::Cancel(RUN.into()));
+    assert_eq!(names(&cmds), [(TCP, "driver.cancel")]);
+}
+
+#[test]
+fn stomp_failures_end_the_run() {
+    let module = Module::default();
+    stomp(
+        &module,
+        "#target\nstomp://user:secret@{{:host}}\n#action\nSUBSCRIBE /events",
+    );
+    let cmds = module.reply(
+        TCP,
+        chunk("ERROR\nmessage:AMQ229031: Unable to validate user\n\n\0"),
+    );
+    assert_eq!(names(&cmds), [(TCP, "driver.cancel"), (RUN, "run.result")]);
+    assert_eq!(
+        cmds[1].2["error"],
+        "Artemis STOMP error: AMQ229031: Unable to validate user"
+    );
+
+    let module = Module::default();
+    stomp(
+        &module,
+        "#target\nstomp://user:secret@{{:host}}\n#action\nRECEIVE /orders",
+    );
+    let cmds = module.send(services_sdk::wire::event::Kind::End(TCP.into()));
+    assert_eq!(cmds[1].2["error"], "The broker closed the STOMP connection");
+
+    for (source, error) in [
+        (
+            "#target\nstomp://broker\n#action\nQUEUES",
+            "QUEUES needs the web console: #target http://host:8161. STOMP only does SEND, PUBLISH, RECEIVE and SUBSCRIBE",
+        ),
+        (
+            "#target\nhttp://broker:8161\n#action\nSUBSCRIBE /events",
+            "SUBSCRIBE needs a STOMP target: #target stomp://user:password@host:61613",
+        ),
+        (
+            "#target\nstomp://broker\n#action\nSEND /q\n#metadata\nX-Tenant: t1",
+            "Over STOMP #metadata takes only Message-Persistent; set message properties with SET",
+        ),
+    ] {
+        let module = Module::default();
+        let cmds = module.run(source);
+        let cmds = module.resolve(&cmds, &[]);
+        assert_eq!(cmds[0].2["error"], error, "{source}");
+    }
 }

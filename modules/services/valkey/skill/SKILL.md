@@ -43,3 +43,5 @@ Hints/discovery fetch bounded read-only metadata and cache it; after 30 seconds 
 hint refreshes it, serving the old snapshot until the refresh succeeds.
 There is no #discovery section. Discovery schemas may be partial or ACL-restricted;
 do not treat them as an exhaustive list or proof of command permission.
+
+The Transfer panel exports a check as a `valkey-cli` command line and imports `valkey-cli`/`redis-cli` commands back.

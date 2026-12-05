@@ -1,3 +1,7 @@
+## 0.2.0
+
+- Export/Import as `kcat` in the Transfer panel: BROKERS/TOPICS/DESCRIBE, READ/TAIL and PRODUCE (payload as a heredoc), with SASL/TLS settings as `-X` options. Group, lag, config and admin commands are not exported.
+
 ## 0.1.0
 
 - Standalone Kafka service module and versioned native-driver contract.

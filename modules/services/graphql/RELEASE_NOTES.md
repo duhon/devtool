@@ -1,5 +1,9 @@
 # GraphQL module release notes
 
+## 4.2.1
+
+- The Agent skill describes the target, payload, variables, `#metadata` and `#options` in full.
+
 ## 4.2.0
 
 - `Transform: {{$name(args)}}` in `#options`: the module hands its driver answer to the Transform and shows what comes back.

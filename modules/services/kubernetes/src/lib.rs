@@ -21,6 +21,7 @@ pub mod payload;
 pub mod render;
 pub mod resources;
 pub mod target;
+pub mod transfer;
 
 use action::Runs;
 use discovery::Discovery;
@@ -92,6 +93,14 @@ impl Module for Kubernetes {
 
     fn schema(&self, check: &Check) -> Option<Value> {
         editor::schema(check, &self.discovery.catalog(check))
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        transfer::export(check)
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        transfer::import(text)
     }
 }
 

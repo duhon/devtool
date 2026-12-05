@@ -100,3 +100,5 @@ documents read before it; write errors in a reply are errors too.
 Never run writes (`insert`, `update`, `delete`, `findAndModify`), index changes or drops
 unless the user explicitly asks for them. Prefer `find` with `limit` and `countDocuments`
 for exploration. Do not print credentials; keep them in variables.
+
+The Transfer panel exports a check as a `mongosh` command line (`db.<collection>.find(…)`, or `db.runCommand(…)`) and imports one back.

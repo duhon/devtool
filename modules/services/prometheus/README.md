@@ -19,10 +19,10 @@ cargo run -p xtask -- package prometheus
 
 ```text
 #target
-{{env:PROMETHEUS_URL}}
+{{.env.PROMETHEUS_URL}}
 
 #metadata
-Authorization: Bearer {{var:token}}
+Authorization: Bearer {{.var.token}}
 Query-Mode: range
 Query-Start: now-1h
 Query-End: now
@@ -136,3 +136,6 @@ Bearer authentication and custom HTTP headers are supported. The existing HTTP
 driver does not expose per-request custom CA or mTLS client certificates. This
 module does not start tunnels, acquire OAuth tokens or read Kubernetes credentials.
 Stop cancels the client request, not a guaranteed immediate server-side query kill.
+
+Export curl / Import curl turn a query into `curl --get … --data-urlencode` and back; relative
+times are exported as absolute timestamps of the export moment.

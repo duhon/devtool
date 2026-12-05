@@ -1,5 +1,9 @@
 # gRPC module release notes
 
+## 5.1.1
+
+- A run whose descriptors are not loaded yet (a check that was never edited, like one the Agent runs) asks server reflection for them and goes on when it answers, instead of failing with "not loaded; add #proto or run Discover".
+
 ## 5.1.0
 
 - `Transform: {{$name(args)}}` in `#options`: the module hands its driver answer to the Transform and shows what comes back.

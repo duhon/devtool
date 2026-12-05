@@ -2,10 +2,11 @@
   "id": "prometheus",
   "kind": "service",
   "name": "Prometheus",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Run PromQL queries with copyable Unicode charts, table or JSON results and on-demand metric and label discovery.",
   "abi": 2,
   "app": ">=5.1.0",
   "drivers": {"http": "1"},
-  "order": 13
+  "order": 13,
+  "transfer": "curl"
 }

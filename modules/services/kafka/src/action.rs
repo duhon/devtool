@@ -198,7 +198,7 @@ fn resource(words: &[String], at: &mut usize) -> Result<String, String> {
     Ok(name.into())
 }
 
-fn start(words: &[String], at: &mut usize) -> Result<Start, String> {
+pub(crate) fn start(words: &[String], at: &mut usize) -> Result<Start, String> {
     let word = take(words, at)?;
     Ok(match word.to_ascii_uppercase().as_str() {
         "BEGINNING" => Start::Beginning,
@@ -692,7 +692,7 @@ pub fn plan_prepared(source: PreparedSource) -> Result<Plan, String> {
 }
 
 /// A bootstrap address: `host:port`, also accepted as `kafka://host:port`.
-fn broker(address: &str) -> String {
+pub(crate) fn broker(address: &str) -> String {
     let address = address.trim();
     let address = match address.get(..8) {
         Some(scheme) if scheme.eq_ignore_ascii_case("kafka://") => &address[8..],

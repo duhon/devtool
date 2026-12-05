@@ -1,6 +1,6 @@
 [package]
 name = "services-module-kafka"
-version = "0.1.0"
+version = "0.2.0"
 edition.workspace = true
 publish.workspace = true
 description = "Kafka service module (metadata, bounded reads, live tail, produce and groups over the Host kafka driver)"

@@ -33,3 +33,5 @@ times print exactly as the server returns them. A server error prints as
 Use the discovered schema when available; do not invent table names. For
 example, a shop database may use a products table, but confirm the actual
 schema before proposing a query.
+
+The Transfer panel exports a check as a `mysql` command line (password in `MYSQL_PWD`) and imports one back.

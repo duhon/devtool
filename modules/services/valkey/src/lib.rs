@@ -2,6 +2,7 @@ mod config;
 mod discovery;
 mod editor;
 mod resp;
+mod transfer;
 
 use config::{Connection, Plan};
 use discovery::{Collector, Scope, TTL_MS};
@@ -571,6 +572,14 @@ impl Module for Valkey {
 
     fn highlight(&self, state: &[u8], lines: &[String], _: &[LineColumns]) -> Vec<Line> {
         editor::highlight(state, lines)
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        transfer::export(check)
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        transfer::import(text)
     }
 
     fn schema(&self, check: &Check) -> Option<Value> {

@@ -16,6 +16,8 @@ use services_sdk::{
 };
 use std::collections::BTreeMap;
 
+mod transfer;
+
 pub const SECTIONS: [&str; 3] = ["target", "options", "payload"];
 
 pub const DISCOVERY_SQL: &str = "SELECT table_name AS tableName, column_name AS columnName, column_type AS columnType, column_key AS columnKey FROM information_schema.columns WHERE table_schema = DATABASE() ORDER BY table_name, ordinal_position";
@@ -702,6 +704,14 @@ impl Module for Mysql {
 
     fn schema(&self, check: &Check) -> Option<Value> {
         Some(Mysql::schema(self, check)).filter(|schema| !schema.is_null())
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        transfer::export(check)
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        transfer::import(text)
     }
 }
 

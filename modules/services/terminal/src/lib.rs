@@ -12,6 +12,8 @@ use services_sdk::{
 };
 use std::collections::BTreeMap;
 
+pub mod transfer;
+
 pub const SECTIONS: [&str; 3] = ["target", "payload", "metadata"];
 
 const ENDPOINTS: [&str; 3] = ["bash -c", "zsh -c", "ssh "];
@@ -77,7 +79,7 @@ pub fn build_command(command: &str, env: &[(String, String)]) -> String {
 }
 
 /// The endpoint line and the command: `#payload`, or the lines after the endpoint.
-fn parts(check: &Check) -> (&str, &str) {
+pub(crate) fn parts(check: &Check) -> (&str, &str) {
     let endpoint = check.text_of("target");
     let (line, rest) = endpoint.split_once('\n').unwrap_or((endpoint, ""));
     let command = match check.section("payload") {
@@ -537,6 +539,14 @@ impl Module for Terminal {
 
     fn complete(&self, check: &Check, pos: u32) -> Completions {
         complete(check, pos as usize)
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        transfer::export(check)
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        transfer::import(text)
     }
 }
 

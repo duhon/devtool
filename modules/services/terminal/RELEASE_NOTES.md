@@ -1,5 +1,9 @@
 # Terminal module release notes
 
+## 5.2.0
+
+- Export/Import in the Transfer panel: a local command exports as itself (`#metadata` as `export` lines), a remote target as `ssh`.
+
 ## 5.1.0
 
 - `Transform: {{$name(args)}}` in `#options` works here: `.` is the whole output as one string, transformed when the command ends (on Stop, the output so far); a string shows as text, an array of strings as lines, anything else as JSON.

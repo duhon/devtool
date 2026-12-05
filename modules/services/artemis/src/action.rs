@@ -20,9 +20,10 @@ pub enum Command {
     Pause,
     Resume,
     Jolokia,
+    Subscribe,
 }
 
-pub const COMMANDS: [Command; 13] = [
+pub const COMMANDS: [Command; 14] = [
     Command::Queues,
     Command::Addresses,
     Command::Consumers,
@@ -36,6 +37,7 @@ pub const COMMANDS: [Command; 13] = [
     Command::Pause,
     Command::Resume,
     Command::Jolokia,
+    Command::Subscribe,
 ];
 
 impl Command {
@@ -54,6 +56,7 @@ impl Command {
             Self::Pause => "PAUSE",
             Self::Resume => "RESUME",
             Self::Jolokia => "JOLOKIA",
+            Self::Subscribe => "SUBSCRIBE",
         }
     }
 
@@ -81,7 +84,7 @@ impl Command {
     pub fn resource(self) -> Option<&'static str> {
         match self {
             Self::Queues | Self::Addresses => Some("name part"),
-            Self::Publish => Some("address"),
+            Self::Publish | Self::Subscribe => Some("address"),
             Self::Jolokia => None,
             _ => Some("queue"),
         }
@@ -110,13 +113,14 @@ pub struct Condition {
 #[derive(Debug, PartialEq)]
 pub struct Action {
     pub command: Command,
-    /// The queue, the address of PUBLISH, or the name part of a list; may be empty for a list.
+    /// The queue, the address of PUBLISH and SUBSCRIBE, or the name part of a list; may be
+    /// empty for a list.
     pub resource: String,
     /// The queue MOVE moves messages to.
     pub to: String,
     /// The condition of a list.
     pub condition: Option<Condition>,
-    /// WHERE of BROWSE, RECEIVE, PURGE and MOVE: a JMS selector, as written.
+    /// WHERE of BROWSE, RECEIVE, PURGE, MOVE and SUBSCRIBE: a JMS selector, as written.
     pub selector: String,
     /// 0 for a command without LIMIT.
     pub limit: u64,
@@ -310,7 +314,9 @@ pub fn parse(text: &str) -> Result<Action, String> {
     clause(
         condition.is_some(),
         "WHERE",
-        &[Queues, Addresses, Consumers, Browse, Receive, Purge, Move],
+        &[
+            Queues, Addresses, Consumers, Browse, Receive, Purge, Move, Subscribe,
+        ],
     )?;
     clause(set.is_some(), "SET", &[Send, Publish])?;
     clause(to.is_some(), "TO", &[Move])?;
@@ -506,6 +512,12 @@ mod tests {
             ("DLQ", "orders", 0)
         );
         assert_eq!(parse("PURGE /orders").unwrap().selector, "");
+        let subscribe = parse("SUBSCRIBE /events WHERE tenant = 't1'").unwrap();
+        assert_eq!(
+            (subscribe.resource.as_str(), subscribe.selector.as_str()),
+            ("events", "tenant = 't1'")
+        );
+        assert_eq!(error("SUBSCRIBE"), "Add the address: SUBSCRIBE /address");
     }
 
     #[test]
@@ -535,7 +547,7 @@ mod tests {
     fn misplaced_clauses_say_where_they_belong() {
         assert_eq!(
             error("PEEK /orders"),
-            "#action starts with a command: QUEUES, ADDRESSES, CONSUMERS, BROWSE, RECEIVE, SEND, PUBLISH, PURGE, MOVE, RETRY, PAUSE, RESUME, JOLOKIA"
+            "#action starts with a command: QUEUES, ADDRESSES, CONSUMERS, BROWSE, RECEIVE, SEND, PUBLISH, PURGE, MOVE, RETRY, PAUSE, RESUME, JOLOKIA, SUBSCRIBE"
         );
         assert_eq!(
             error("SEND /orders LIMIT 2"),

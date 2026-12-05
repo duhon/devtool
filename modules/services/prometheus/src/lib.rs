@@ -6,6 +6,7 @@ pub mod language;
 pub mod render;
 pub mod request;
 pub mod sequence;
+pub mod transfer;
 
 use serde_json::Value;
 use services_sdk::{Check, Cmd, Completions, Event, Line, Module, Subscriptions, cmd, run};
@@ -165,6 +166,14 @@ impl Module for Prometheus {
 
     fn marks(&self, check: &Check) -> Vec<Line> {
         diagnostics::marks(check)
+    }
+
+    fn export(&self, check: &Check) -> Result<String, String> {
+        transfer::export(check, services_sdk::now())
+    }
+
+    fn import(&self, text: &str) -> Result<String, String> {
+        transfer::import(text)
     }
 
     fn schema(&self, check: &Check) -> Option<Value> {
