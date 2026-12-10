@@ -166,6 +166,27 @@ fn checks_become_mysql_driver_calls() {
 }
 
 #[test]
+fn targets_are_checked_after_their_variables_resolve() {
+    let mut mysql = Mysql::default();
+    let cmds = mysql.update(Event::Run {
+        tag: RUN.into(),
+        check: check("#target\n{{.var.target.db}}\n#payload\nSELECT 1"),
+        transform: false,
+    });
+    assert_eq!(cmds[0].name, "vars.resolve");
+    let mut sections: Value =
+        serde_json::from_str(cmds[0].args()["text"].as_str().unwrap()).unwrap();
+    sections["target"] = json!("mysql://app@db/shop");
+    let cmds = mysql.update(Event::Reply {
+        tag: cmds[0].tag.clone(),
+        result: Ok(json!(sections.to_string())),
+    });
+    assert_eq!(cmds[0].name, "driver.call");
+    let call = DriverCall::new("mysql", &cmds[0].args()["request"]);
+    assert_eq!(call.request()["url"], "mysql://app@db/shop");
+}
+
+#[test]
 fn options_use_literal_column_names_and_reject_unknown_types() {
     let request = build(
         "#target\nmysql://fixture/db\n#options\nColumns-Type: feed_data=json enabled=boolean\n#payload\nselect * from fixture\\G",

@@ -1,5 +1,9 @@
 # MySQL module release notes
 
+## 4.3.1
+
+- A `#target` given by a variable (`{{.var.…}}`) runs: the `mysql://` check waits for the variables to resolve.
+
 ## 4.3.0
 
 - Export/Import as the `mysql` client in the Transfer panel, with long flags; the password goes in `MYSQL_PWD`.

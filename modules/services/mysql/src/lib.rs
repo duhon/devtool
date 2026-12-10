@@ -420,9 +420,6 @@ impl Mysql {
     }
 
     fn run(&mut self, run: String, check: Check) -> Vec<Cmd> {
-        if let Err(error) = request(&check) {
-            return vec![cmd::fail(&run, &error, &Value::Null)];
-        }
         let sections = json!({"target": check.text_of("target"),
             "options": check.text_of("options"), "payload": check.text_of("payload")});
         self.resolving.insert(run.clone(), check);
