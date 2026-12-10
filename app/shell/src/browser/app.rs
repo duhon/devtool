@@ -1294,6 +1294,7 @@ impl App {
                 visible_cursor: Some(line),
             },
         );
+        self.kernel.schedule_document(service);
     }
     fn approve_agent_run(&mut self, approve: bool) {
         let Some(mut pending) = self.agent_run.take() else {

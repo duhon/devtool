@@ -262,7 +262,6 @@ impl Kernel {
                 loading: 0,
                 calls: BTreeMap::new(),
                 timers: BTreeMap::new(),
-                sent: BTreeMap::new(),
                 turns: BTreeMap::new(),
             }),
             inputs: RefCell::default(),
@@ -377,8 +376,8 @@ impl Kernel {
         self.enter(|core| core.schedule_document(service));
     }
 
-    /// The module of `service` hears of `check`, the one under the cursor, unless it
-    /// already knows its text.
+    /// The modules hear of `check` of `service`, the one under the cursor, every time: a
+    /// panel may have learnt of another check meanwhile (`document.read` when shown).
     pub fn document(&self, service: &str, check: Option<Check>) {
         self.enter(|core| core.document(service, check));
     }
@@ -476,8 +475,6 @@ struct Core {
     calls: BTreeMap<(String, String), u32>,
     /// The pending Document event of each service.
     timers: BTreeMap<String, i32>,
-    /// The check text each module last heard of.
-    sent: BTreeMap<String, String>,
     /// Agent turns in flight by tag.
     turns: BTreeMap<String, turns::Turn>,
 }
@@ -834,9 +831,6 @@ impl Core {
         if done {
             self.loading = self.loading.saturating_sub(1);
         }
-        for id in &started {
-            self.sent.remove(id);
-        }
         self.emit(Event::ModulesStarted(started.clone()));
         self.apply(effects);
         if let Some(request) = self.waiting.take()
@@ -879,10 +873,6 @@ impl Core {
         let Some(check) = check else {
             return;
         };
-        if self.sent.get(service) == Some(&check.text) {
-            return;
-        }
-        self.sent.insert(service.to_owned(), check.text.clone());
         let effects = crate::events::broadcast(crate::events::document(check));
         self.apply(effects);
     }
