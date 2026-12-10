@@ -143,3 +143,61 @@ fn a_saved_run_shows_its_body_whole_under_a_timed_outcome() {
     let unanswered = format!("{prefix}\n#target\nx");
     assert_eq!(document(&unanswered, "t"), unanswered);
 }
+
+#[test]
+fn two_ticked_runs_open_in_diff_the_older_on_the_left() {
+    use services_module_history::Msg;
+    use services_sdk::Event;
+    let mut history = History::default();
+    let commands = reply(
+        &mut history,
+        "document",
+        json!({"service": "rest", "checkId": "c1"}),
+    );
+    let run = |id: u64, at: f64| {
+        json!({"id": id, "startedAt": at, "endedAt": at + 1000.0, "durationMs": 1000.0,
+            "status": "OK", "title": "#check one"})
+    };
+    reply(
+        &mut history,
+        &commands[0].tag,
+        json!({"entries": [run(9, 5000.0), run(7, 0.0)], "total": 2, "bytes": 10}),
+    );
+    let tick = |history: &mut History, id| {
+        history.update(Event::Ui {
+            msg: Msg::Mark(id),
+            value: Some("true".into()),
+        })
+    };
+    assert!(tick(&mut history, 9).is_empty());
+    let reads = tick(&mut history, 7);
+    let ids: Vec<_> = reads[..2]
+        .iter()
+        .map(|read| read.args()["entryId"].clone())
+        .collect();
+    assert_eq!(ids, [json!(7), json!(9)]);
+    let newer = reply(
+        &mut history,
+        &reads[1].tag,
+        json!({"id": 9, "text": "#check two\n\n#responce OK\nb", "nextOffset": null}),
+    );
+    assert!(newer.is_empty(), "Diff waits for both runs");
+    let commands = reply(
+        &mut history,
+        &reads[0].tag,
+        json!({"id": 7, "text": "#check one\n\n#responce OK\na", "nextOffset": null}),
+    );
+    assert_eq!(commands[0].name, "diff.open");
+    let args = commands[0].args();
+    assert_eq!(args["compare"], true);
+    assert_eq!(args["language"], "rest");
+    assert!(
+        args["left"]
+            .as_str()
+            .unwrap()
+            .starts_with("#check one\n#responce ")
+    );
+    assert!(args["right"].as_str().unwrap().ends_with(" · OK\nb"));
+    assert!(args["left_title"].as_str().unwrap().ends_with(" · OK"));
+    assert!(!format!("{:?}", history.view()).contains("checked: true"));
+}

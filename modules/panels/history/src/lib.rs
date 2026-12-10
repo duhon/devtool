@@ -2,7 +2,7 @@
 //! its source, title and response with secrets masked — the values of sensitive variables
 //! the run used, sensitive fields and headers of the request, and URL credentials. The
 //! panel lists the runs of the current check, newest first, and shows the one picked
-//! read-only.
+//! read-only; ticking two runs opens them side by side in Diff, the older on the left.
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -188,6 +188,7 @@ const DOCUMENT: &str = "document";
 const LIST: &str = "list";
 const MORE: &str = "more";
 const SNAPSHOT: &str = "snapshot";
+const COMPARE: &str = "compare";
 /// Runs read at a time.
 const PAGE: u32 = 25;
 
@@ -197,6 +198,16 @@ pub enum Msg {
     /// The list scrolled to `from:to`.
     Range,
     More,
+    /// The run's tick changed; the second tick compares the two runs.
+    Mark(u64),
+}
+
+/// Two ticked runs being read for Diff, the older first.
+struct Comparison {
+    round: u64,
+    entries: [Entry; 2],
+    texts: [String; 2],
+    whole: [bool; 2],
 }
 
 /// A run of the current check as the list shows it.
@@ -230,6 +241,11 @@ pub struct History {
     error: Option<String>,
     /// A list read is under way.
     loading: bool,
+    /// The ticked run waiting for a second one.
+    marked: Option<u64>,
+    comparison: Option<Comparison>,
+    /// The comparison the replies belong to; older ones are dropped.
+    round: u64,
 }
 
 impl History {
@@ -253,10 +269,92 @@ impl History {
     }
 
     fn read(&mut self, id: u64, offset: u64) -> Cmd {
-        cmd::history_search(
-            format!("{SNAPSHOT}:{}:{id}", self.epoch),
-            &json!({"op": "get", "entryId": id, "offset": offset}),
-        )
+        read(format!("{SNAPSHOT}:{}:{id}", self.epoch), id, offset)
+    }
+
+    /// A tick: the first is kept, the second reads both runs for Diff.
+    fn mark(&mut self, id: u64, checked: Option<bool>) -> Vec<Cmd> {
+        let checked = checked.unwrap_or(self.marked != Some(id));
+        let Some(first) = self.marked.filter(|first| checked && *first != id) else {
+            self.marked = checked.then_some(id);
+            return Vec::new();
+        };
+        self.marked = None;
+        let entry = |id| self.entries.iter().find(|entry| entry.id == id).cloned();
+        let (Some(first), Some(second)) = (entry(first), entry(id)) else {
+            return Vec::new();
+        };
+        let mut entries = [first, second];
+        entries.sort_by(|a, b| a.started_at.total_cmp(&b.started_at));
+        self.round += 1;
+        let reads = entries
+            .iter()
+            .map(|entry| {
+                read(
+                    format!("{COMPARE}:{}:{}", self.round, entry.id),
+                    entry.id,
+                    0,
+                )
+            })
+            .collect::<Vec<_>>();
+        self.comparison = Some(Comparison {
+            round: self.round,
+            entries,
+            texts: Default::default(),
+            whole: [false; 2],
+        });
+        let mut cmds = reads;
+        cmds.push(cmd::status("History compare", "busy"));
+        cmds
+    }
+
+    /// A chunk of a compared run; once both are whole, Diff opens on them.
+    fn compared(&mut self, id: u64, chunk: Result<Value, String>) -> Vec<Cmd> {
+        let Some(comparison) = &mut self.comparison else {
+            return Vec::new();
+        };
+        let Some(side) = comparison.entries.iter().position(|entry| entry.id == id) else {
+            return Vec::new();
+        };
+        let next = chunk.and_then(|chunk| append(&mut comparison.texts[side], id, &chunk));
+        match next {
+            Err(error) => {
+                self.comparison = None;
+                self.error = Some(error);
+                vec![self.status()]
+            }
+            Ok(Some(offset)) => vec![read(
+                format!("{COMPARE}:{}:{id}", comparison.round),
+                id,
+                offset,
+            )],
+            Ok(None) => {
+                comparison.whole[side] = true;
+                if comparison.whole != [true, true] {
+                    return Vec::new();
+                }
+                let Some(comparison) = self.comparison.take() else {
+                    return Vec::new();
+                };
+                let [left, right] = comparison.entries.map(|entry| {
+                    (
+                        format!("{} · {}", date(entry.started_at, self.offset), entry.status),
+                        time(entry.ended_at, self.offset),
+                    )
+                });
+                self.error = None;
+                vec![
+                    cmd::diff_compare(
+                        &document(&comparison.texts[0], &left.1),
+                        &document(&comparison.texts[1], &right.1),
+                        &left.0,
+                        &right.0,
+                        &self.service,
+                    ),
+                    self.status(),
+                ]
+            }
+        }
     }
 
     fn status(&self) -> Cmd {
@@ -295,23 +393,7 @@ impl History {
 
     /// A chunk of the selected run's text; the next one is read until the text is whole.
     fn chunk(&mut self, id: u64, chunk: &Value) -> Result<Option<Cmd>, String> {
-        if chunk["id"].as_u64() != Some(id) {
-            return Err("History snapshot identity mismatch".into());
-        }
-        let text = chunk["text"]
-            .as_str()
-            .ok_or("History snapshot has no text")?;
-        let next = match &chunk["nextOffset"] {
-            Value::Null => None,
-            offset => Some(offset.as_u64().ok_or("Invalid History offset")?),
-        };
-        if next.is_some_and(|offset| {
-            text.is_empty() || offset != (self.text.len() + text.len()) as u64
-        }) {
-            return Err("Invalid History offset".into());
-        }
-        self.text.push_str(text);
-        if let Some(offset) = next {
+        if let Some(offset) = append(&mut self.text, id, chunk)? {
             return Ok(Some(self.read(id, offset)));
         }
         let entry = self
@@ -322,6 +404,30 @@ impl History {
         self.shown = Some(document(&self.text, &time(entry.ended_at, self.offset)));
         Ok(None)
     }
+}
+
+/// Reads a run's text from `offset`.
+fn read(tag: String, id: u64, offset: u64) -> Cmd {
+    cmd::history_search(tag, &json!({"op": "get", "entryId": id, "offset": offset}))
+}
+
+/// Adds a chunk of run `id` to `text`: the offset to read next, `None` once it is whole.
+fn append(text: &mut String, id: u64, chunk: &Value) -> Result<Option<u64>, String> {
+    if chunk["id"].as_u64() != Some(id) {
+        return Err("History snapshot identity mismatch".into());
+    }
+    let part = chunk["text"]
+        .as_str()
+        .ok_or("History snapshot has no text")?;
+    let next = match &chunk["nextOffset"] {
+        Value::Null => None,
+        offset => Some(offset.as_u64().ok_or("Invalid History offset")?),
+    };
+    if next.is_some_and(|offset| part.is_empty() || offset != (text.len() + part.len()) as u64) {
+        return Err("Invalid History offset".into());
+    }
+    text.push_str(part);
+    Ok(next)
 }
 
 /// The run as the viewer shows it: the request, then `#responce <time> · <outcome>` and the
@@ -403,11 +509,23 @@ impl Module for History {
                             self.entries.clear();
                             self.selected = None;
                             self.shown = None;
+                            self.marked = None;
+                            self.comparison = None;
                             self.text.clear();
                             self.total = 0;
                             self.next_before = None;
                         }
                         self.list(false)
+                    }
+                    (COMPARE, result) => {
+                        let round = epoch.and_then(|round| round.parse().ok());
+                        let id = parts.next().and_then(|id| id.parse().ok());
+                        match (id, self.comparison.as_ref()) {
+                            (Some(id), Some(comparison)) if round == Some(comparison.round) => {
+                                self.compared(id, result.map_err(|failure| failure.message))
+                            }
+                            _ => Vec::new(),
+                        }
                     }
                     (LIST | MORE, Ok(page)) if current => {
                         self.loading = false;
@@ -470,6 +588,10 @@ impl Module for History {
             }
             Event::Ui { msg: Msg::More, .. } if self.next_before.is_some() => self.list(true),
             Event::Ui {
+                msg: Msg::Mark(id),
+                value,
+            } => self.mark(id, value.map(|value| value == "true")),
+            Event::Ui {
                 msg: Msg::Range,
                 value: Some(range),
             } => {
@@ -507,11 +629,17 @@ impl Module for History {
                 );
                 let button = ui::button(label, &Msg::Select(entry.id))
                     .key(format!("history-entry-{}", entry.id));
-                if self.selected == Some(entry.id) {
+                let button = if self.selected == Some(entry.id) {
                     button.variant("primary")
                 } else {
                     button
-                }
+                };
+                let tick = ui::checkbox("", self.marked == Some(entry.id), &Msg::Mark(entry.id))
+                    .key(format!("history-mark-{}", entry.id))
+                    .title("Tick two runs to compare them in Diff");
+                ui::row(vec![tick, button])
+                    .key(format!("history-row-{}", entry.id))
+                    .variant("item")
             })
             .collect();
         if self.next_before.is_some() {

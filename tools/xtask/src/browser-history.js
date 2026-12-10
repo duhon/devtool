@@ -106,6 +106,35 @@
   await click(entries()[0]);
   await wait(()=>!viewer() && idle(),'Clicking the same record must collapse its snapshot');
   assert(await detail(0)===latest,'A collapsed history record must reopen its original immutable snapshot');
+  await click(entries()[0]);
+  await wait(()=>!viewer() && idle());
+  const row=entries()[0].parentElement;
+  assert(row.classList.contains('is-item') && Math.abs(row.getBoundingClientRect().width-list().clientWidth)<2
+    && entries()[0].getBoundingClientRect().right>row.getBoundingClientRect().right-2,
+    'A History row with its tick must span the list and its button fill the row');
+  await click(entries()[0]);
+  await wait(()=>viewer() && idle());
+  assert(getComputedStyle(row).backgroundColor===getComputedStyle(document.documentElement).getPropertyValue('--bg-active').trim()
+    || getComputedStyle(row).boxShadow.includes('inset'),
+    `The picked run must highlight its whole row: ${getComputedStyle(row).backgroundColor}`);
+  await click(entries()[0]);
+  await wait(()=>!viewer() && idle());
+  const tick=index=>list().querySelector(`[data-testid="history-mark-${entryId(entries()[index])}"] input`);
+  await click(await wait(()=>tick(0),()=>`History rows must have a tick: ${list().innerHTML.slice(0,1500)}`));
+  assert(tick(0).checked,'The first tick must stay until a second run is ticked');
+  await click(tick(1));
+  await wait(()=>testDriver.editorAt('diff-left')?.getValue().includes('#target')
+    && testDriver.editorAt('diff-right')?.getValue().includes('#target'),
+    'Two ticked runs must open in Diff');
+  assert(/ · success$/.test(testid('diff-left-title').textContent) && / · success$/.test(testid('diff-right-title').textContent),
+    `Diff must title each run by its time and outcome: ${testid('diff-left-title').textContent}`);
+  assert(testid('diff-language').value==='rest','Diff must highlight the runs as their service');
+  assert(!document.querySelector('[data-testid="diff-done"]'),'A History comparison has nothing to settle');
+  await click(testid('diff-clear'));
+  await wait(()=>testDriver.editorAt('diff-left')?.getValue()==='' && !document.querySelector('[data-testid="diff-clear"]'));
+  await open();
+  await wait(()=>entries().length===10 && idle());
+  assert(!tick(0).checked && !tick(1).checked,'Comparing must clear the ticks');
   const second=await detail(8),first=await detail(9);
   assert(first.includes('first') && !first.includes('"text":"third"') && first!==second,
     'Earlier requests and different server responses must remain immutable');
@@ -172,6 +201,26 @@
   assert(largeResponse.tail==='history-auto-loaded-end' && largeResponse.rows.length===3000
     && largeResponse.rows.every((row,index)=>row.id===index && row.text==='chunk-é-🦀 '.repeat(10)),
     'Automatic snapshot loading must preserve every row, UTF-8 boundary and final response bytes');
+  // Identical checks that cannot scroll to the top, run while History is closed: History reads the
+  // check when shown, so every later move must reach it even back to a check the Kernel told before.
+  await click(testid('console-history-toggle'));
+  const names=['Nav one','Nav two','Nav three'];
+  setSource(largeEditor,names.map(name=>`#check ${name}\n#target\n${fixtureUrl}/history-fixture?nav${'\n'.repeat(40)}`).join('\n'));
+  for(const name of names){
+    const line=largeEditor.getValue().split('\n').indexOf(`#check ${name}`);
+    largeEditor.focus();largeEditor.setCursor(line+2,3);
+    const before=largeEditor.getValue();
+    await key('Shift+Enter');
+    await wait(()=>largeEditor.getValue()!==before
+      && !testid('console-main-status').classList.contains('is-running'),`${name} did not run`);
+  }
+  const navigator=()=>[...testid('console-check-menu').querySelectorAll('button')];
+  await click(testid('console-history-toggle'));
+  for(const index of [0,1,2,1,0,2]){
+    await click(navigator()[index]);
+    await wait(()=>entries().length===1 && entries()[0].textContent.includes(names[index]),
+      ()=>`Picking ${names[index]} in the check navigator must show its History: ${entries().map(entry=>entry.textContent)}`);
+  }
   await click(testid('console-history-toggle'));
   return true;
 })()

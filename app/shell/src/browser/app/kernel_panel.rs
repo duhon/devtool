@@ -122,7 +122,10 @@ impl App {
                         remember_side(Some(DIFF_PANEL));
                         self.kernel.modules(|modules| modules.show(DIFF_PANEL));
                     }
-                    self.diff_opener = Some((module.to_owned(), cmd.tag.clone()));
+                    // A `compare` only shows two texts; no one waits for its answer.
+                    if args["compare"] != true {
+                        self.diff_opener = Some((module.to_owned(), cmd.tag.clone()));
+                    }
                     self.kernel.modules(|modules| {
                         modules.tool_call(DIFF_PANEL, "open", "diff.open", &args)
                     });

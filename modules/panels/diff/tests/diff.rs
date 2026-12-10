@@ -160,3 +160,29 @@ fn a_comparison_to_settle_marks_the_column_done_saves() {
     assert!(shown.contains("Theirs · saved on Done"), "{shown}");
     assert!(!shown.contains("Mine · saved"), "{shown}");
 }
+
+#[test]
+fn a_comparison_to_look_at_clears_instead_of_done() {
+    let mut diff = Diff::default();
+    assert!(!format!("{:?}", diff.view()).contains("diff-clear"));
+    diff.update(Event::ToolCall {
+        tag: "open".into(),
+        name: "diff.open".into(),
+        args: json!({"left": "a", "right": "b", "left_title": "Old", "right_title": "New",
+            "compare": true}),
+    });
+    let shown = format!("{:?}", diff.view());
+    assert!(
+        shown.contains("diff-clear") && !shown.contains("diff-done"),
+        "{shown}"
+    );
+    assert!(!shown.contains("saved on Done"), "{shown}");
+    let commands = ui(&mut diff, Msg::Clear, None);
+    assert!(
+        commands
+            .iter()
+            .all(|command| !command.name.starts_with("diff."))
+    );
+    assert_eq!(editors(&diff)[0].text, "");
+    assert!(!format!("{:?}", diff.view()).contains("Old"));
+}

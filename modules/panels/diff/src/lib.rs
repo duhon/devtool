@@ -1,6 +1,7 @@
 //! The Diff panel: two texts side by side with their differences marked, either of which
 //! the user can take over the other's piece. Opened by its button it is empty; another
-//! module opens it with `diff.open` and gets the right text back when the user is done.
+//! module opens it with `diff.open` and gets the right text back when the user is done,
+//! or only to show two texts (`compare`).
 //! The texts are not saved with the session.
 
 use serde::{Deserialize, Serialize};
@@ -27,6 +28,8 @@ pub enum Msg {
     Take(usize, Side),
     Done,
     Stop,
+    /// Empties a comparison no one waits for.
+    Clear,
 }
 
 pub struct Diff {
@@ -113,7 +116,7 @@ impl Diff {
         self.left_title = title("left_title", LEFT);
         self.right_title = title("right_title", RIGHT);
         self.language = text("language");
-        self.pending = true;
+        self.pending = args["compare"] != true;
         self.current = 0;
         self.compare();
         self.reveal += 1;
@@ -315,7 +318,8 @@ impl Module for Diff {
                     commands.push(cmd::diff_cancel());
                     self.clear();
                 }
-                Msg::Done | Msg::Stop => {}
+                Msg::Clear if !self.pending => self.clear(),
+                Msg::Done | Msg::Stop | Msg::Clear => {}
             },
             _ => {}
         }
@@ -365,6 +369,8 @@ impl Module for Diff {
         ];
         if self.pending {
             toolbar.push(ui::button("Done", &Msg::Done).key("diff-done"));
+        } else if !self.left.is_empty() || !self.right.is_empty() {
+            toolbar.push(ui::button("Clear", &Msg::Clear).key("diff-clear"));
         }
         Some(ui::panel(
             "Diff",

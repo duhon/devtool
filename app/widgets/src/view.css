@@ -184,6 +184,18 @@
 
 .ui-list > .ui-button.is-primary { background: var(--bg-active); border-color: var(--bg-active); color: var(--fg-bright); box-shadow: inset 3px 0 0 var(--accent-light); }
 
+/* An `item` row of a list: a leading control (a tick) and the row's button, one full-width
+   line that looks like a list button and that the picked button highlights whole. */
+.ui-list > .ui-row.is-item { flex-wrap: nowrap; gap: 0; border: 1px solid var(--border); background: var(--bg-hover); color: var(--fg); }
+
+.ui-list > .ui-row.is-item:hover { background: var(--border); }
+
+.ui-list > .ui-row.is-item > .ui-checkbox { flex: none; padding-left: 8px; }
+
+.ui-list > .ui-row.is-item > .ui-button { flex: 1 1 auto; min-width: 0; padding: 5px 8px; border: 0; border-radius: 0; background: none; color: inherit; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.ui-list > .ui-row.is-item:has(> .ui-button.is-primary) { background: var(--bg-active); border-color: var(--bg-active); color: var(--fg-bright); box-shadow: inset 3px 0 0 var(--accent-light); }
+
 .ui-table { border-collapse: collapse; width: 100%; }
 
 .ui-table th, .ui-table td { border-bottom: 1px solid var(--bg-raised); padding: 2px 4px; text-align: left; vertical-align: middle; }

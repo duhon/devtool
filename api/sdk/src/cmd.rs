@@ -254,6 +254,23 @@ pub fn diff_open(
     )
 }
 
+/// Opens the Diff panel on two texts only to look at their differences: no answer comes
+/// back and nothing is saved.
+pub fn diff_compare(
+    left: &str,
+    right: &str,
+    left_title: &str,
+    right_title: &str,
+    language: &str,
+) -> Cmd {
+    Cmd::new(
+        "",
+        "diff.open",
+        &json!({"left": left, "right": right, "left_title": left_title,
+            "right_title": right_title, "language": language, "compare": true}),
+    )
+}
+
 /// The Diff panel's answer to the module that opened it: the text the user settled on.
 pub fn diff_done(text: &str) -> Cmd {
     Cmd::new("", "diff.done", &json!({"text": text}))
