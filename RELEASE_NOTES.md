@@ -1,5 +1,13 @@
 # Release notes
 
+## 6.4.0
+
+- History compares two runs: tick them and Diff shows the older on the left, highlighted
+  as the service; Clear empties a comparison that has nothing to settle.
+- Fixed: History did not always follow a move to another check (the check numbers, or a
+  check the panel already knew of) until it was reopened.
+- Fixed: a MySQL `#target` given by a variable (`{{.var.…}}`) failed before it resolved.
+
 ## 6.3.0
 
 - Panels can keep working closed (`"background": true` in the manifest); the Agent panel
