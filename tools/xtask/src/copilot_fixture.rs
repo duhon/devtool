@@ -311,6 +311,9 @@ impl Peer {
             args["revision"] = json!("0");
             args["request"] = json!("GET");
             self.tool(session, "console_edit_check", args, "stale", context)
+        } else if message.contains("agent discover") {
+            let args = json!({"service":context["service"],"checkId":context["activeCheck"]});
+            self.tool(session, "console_discover", args, "discover", context)
         } else if message.contains("agent guide") {
             self.tool(
                 session,
@@ -786,6 +789,41 @@ Raw HTML: <img src="https://images.fixture.invalid/raw" onerror="globalThis.agen
                     ),
                 )
             }
+            "discover" | "discover-again" => {
+                let schema = result["schema"]["text"].as_str().unwrap_or_default();
+                ensure!(
+                    schema.contains("/api/v1/Books"),
+                    "Discovery must return the schema of the check's connection: {result}"
+                );
+                if next == "discover" {
+                    ensure!(
+                        result["complete"] == true,
+                        "Discovery must finish: {result}"
+                    );
+                    let args =
+                        json!({"service":context["service"],"checkId":context["activeCheck"]});
+                    let mut context = context;
+                    context["discoveryStatus"] = result["status"].clone();
+                    return self.tool(
+                        &session,
+                        "console_discover",
+                        args,
+                        "discover-again",
+                        context,
+                    );
+                }
+                ensure!(
+                    result["cached"] == true,
+                    "A repeated discovery within a minute must return the cached schema: {result}"
+                );
+                self.finish(
+                    &session,
+                    &format!(
+                        "Discovered schema: {}; repeat served from cache",
+                        context["discoveryStatus"].as_str().unwrap_or_default()
+                    ),
+                )
+            }
             "debug-missing" => {
                 ensure!(
                     result["source"].is_null() && result["debug"].is_null(),
@@ -1068,7 +1106,7 @@ Raw HTML: <img src="https://images.fixture.invalid/raw" onerror="globalThis.agen
                     .as_array()
                     .context("Missing custom tools")?;
                 ensure!(
-                    tools.len() == 29 && tools.iter().all(|tool| tool["skipPermission"] == true)
+                    tools.len() == 30 && tools.iter().all(|tool| tool["skipPermission"] == true)
                 );
                 for name in [
                     "console_read_debug",

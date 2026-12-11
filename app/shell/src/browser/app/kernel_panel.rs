@@ -279,10 +279,19 @@ impl App {
 
     /// Discover on demand: the module discovers the current check again.
     pub(super) fn kernel_discover(&mut self, service: &str) {
+        let line = self.active_console_line(service);
+        self.discover_check(service, line);
+    }
+
+    /// Discover on demand of the check at `line`; whether its module was asked.
+    pub(super) fn discover_check(&mut self, service: &str, line: Option<usize>) -> bool {
         if self.hidden {
-            return;
+            return false;
         }
-        let owner = self.status_owner(service);
+        let owner = CheckOwner {
+            line,
+            anchor: line.and_then(|line| self.anchor(service, line)),
+        };
         if !services_kernel::modules::registry::loaded(service) {
             let error = services_kernel::modules::registry::unavailable(service);
             self.set_module_status(
@@ -291,24 +300,34 @@ impl App {
                 json!({"module":service,"error":error}),
                 owner,
             );
-            return;
+            return false;
         }
-        let Some(check) = self.kernel_check(service) else {
-            return;
+        let Some(check) = line.and_then(|line| self.check_at(service, line)) else {
+            return false;
         };
         self.owners.insert(service.to_owned(), owner);
         self.kernel.discover(check);
+        true
     }
 
     /// What the module of `service` discovered for the check under the cursor, asked of the
     /// module itself.
     pub(in crate::browser) fn module_schema(&self, service: &str) -> Option<Value> {
-        services_kernel::modules::registry::schema(self.kernel_check(service)?)
+        self.module_schema_at(service, self.active_console_line(service)?)
+    }
+
+    /// What the module of `service` discovered for the check at `line`.
+    pub(super) fn module_schema_at(&self, service: &str, line: usize) -> Option<Value> {
+        services_kernel::modules::registry::schema(self.check_at(service, line)?)
     }
 
     /// The check under the cursor as its module sees it.
     fn kernel_check(&self, service: &str) -> Option<services_sdk::Check> {
-        let line = self.active_console_line(service)?;
+        self.check_at(service, self.active_console_line(service)?)
+    }
+
+    /// The check at `line` as its module sees it.
+    pub(super) fn check_at(&self, service: &str, line: usize) -> Option<services_sdk::Check> {
         let block = services_kernel::document::request_at(
             self.docs.get(service)?,
             line,
@@ -335,6 +354,9 @@ impl App {
             return;
         };
         let busy = indicator == "busy";
+        if !busy {
+            self.agent_discovery_ended(service, &text, &indicator);
+        }
         if let Some(status) = self
             .module_status
             .get_mut(service)

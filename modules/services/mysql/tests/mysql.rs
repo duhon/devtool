@@ -539,6 +539,7 @@ fn hints_discover_the_schema_once_and_feed_completion() {
     let (tag, request) = driver_call(&cmds);
     assert_eq!(request["url"], "mysql://root@db/shop");
     assert_eq!(request["sql"], DISCOVERY_SQL);
+    assert_eq!(request["timeoutMs"], 15_000);
     let done = mysql.update(Event::Reply {
         tag,
         result: Ok(discovery_rows()),

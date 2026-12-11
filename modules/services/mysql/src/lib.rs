@@ -33,6 +33,8 @@ const SCHEMAS: usize = 16;
 /// discovers it again.
 const CACHE_MS: f64 = 600_000.0;
 const DISCOVER: &str = "discover:";
+/// How long the discovery query may run before the driver kills it on the server.
+const DISCOVERY_TIMEOUT_MS: u64 = 15_000;
 
 /// The field of a driver request with how its answer prints (`vertical`, `columnsType`, `columnsSize`):
 /// the parts of a check the driver does not take, and ignores.
@@ -378,7 +380,11 @@ impl Mysql {
     fn start(&mut self, url: String) -> Vec<Cmd> {
         self.runs += 1;
         self.pending = None;
-        let call = Request::new(&url, DISCOVERY_SQL).call();
+        let call = Request {
+            timeout_ms: Some(DISCOVERY_TIMEOUT_MS),
+            ..Request::new(&url, DISCOVERY_SQL)
+        }
+        .call();
         self.run = Some((self.runs, url));
         vec![
             cmd::status("Discovery…", "busy"),

@@ -145,6 +145,8 @@ pub enum Msg {
     /// A console tool answered: (turn tag, call id, result).
     AgentToolResult(String, String, Value),
     AgentEdited(u64, Result<(), String>),
+    /// The Agent's discovery with this serial ran out of time.
+    AgentDiscoveryTimeout(u64),
     Import,
     Imported(String, Result<String, String>),
     ClipboardError(String, String),
@@ -211,6 +213,8 @@ pub struct App {
     agent_edit: Option<AgentEdit>,
     agent_serial: u64,
     agent_run: Option<AgentRun>,
+    agent_discovery: Option<agent::AgentDiscovery>,
+    discovery_limits: agent::DiscoveryLimits,
     /// The check whose Hints (or Discover) started each module's current status.
     owners: BTreeMap<String, CheckOwner>,
     hidden: bool,
@@ -290,6 +294,8 @@ impl Component for App {
             agent_edit: None,
             agent_serial: 0,
             agent_run: None,
+            agent_discovery: None,
+            discovery_limits: Default::default(),
             owners: BTreeMap::new(),
             hidden: false,
             viewports: BTreeMap::new(),
@@ -697,6 +703,7 @@ impl Component for App {
             Msg::AgentToolResult(tag, call_id, result) => {
                 self.kernel.agent_result(&tag, &call_id, result);
             }
+            Msg::AgentDiscoveryTimeout(serial) => self.agent_discovery_timeout(serial),
             Msg::AgentEdited(serial, result) => {
                 if self
                     .agent_edit
@@ -1159,11 +1166,17 @@ impl App {
                 limit,
             ),
             "console_schema" => {
-                let schema = self.module_schema(&service).ok_or(
-                    "No discovered schema for this check. Run Discovery (hints) in Console first.",
-                )?;
+                let schema = match args["checkId"].as_str() {
+                    Some(check_id) => {
+                        let line = self.agent_workspace.check_line(&service, check_id)?;
+                        self.module_schema_at(&service, line)
+                    }
+                    None => self.module_schema(&service),
+                }
+                .ok_or("No discovered schema for this check. Discover it with console_discover.")?;
                 page(&schema.to_string(), offset, limit)
             }
+            "console_discover" => return self.agent_discover(ctx, request, &service),
             "console_select_service" => {
                 if self.agent_edit.is_some() {
                     return Err("Wait for the current Agent edit to finish before selecting another service".into());

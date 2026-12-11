@@ -11,10 +11,30 @@ failed. It does not prove the remote service lacks a specification.
 `console_schema` asks the module for that schema (GraphQL introspection, REST
 OpenAPI summary, OpenSearch mappings, MySQL tables and columns, MongoDB collections and
 sampled fields, Artemis broker
-names, gRPC services and message fields) and reads it with offset/limit paging. The Agent has
-no tool to start or force discovery and cannot dispatch editor keystrokes or
-click interface controls. Editing through workspace tools is not a substitute
-for these user-driven discovery triggers.
+names, gRPC services and message fields) and reads it with offset/limit paging; pass
+`checkId` for a check other than the active one.
+
+## Agent discovery
+
+`console_discover` (service, checkId) discovers that check's connection as the
+user's Alt+Space does and returns the first page of its schema. It needs no
+approval: it reads service metadata only, never runs the check. Its limits keep
+the service safe:
+
+- one discovery at a time; a second call while one runs is refused;
+- at most 3 per Agent turn;
+- once a minute per connection (service and `#target` text): sooner, the
+  cached schema is returned with `cached: true`, or an error when there is none;
+- stopped after 30 s; the service's request is cancelled (MySQL also kills
+  its query on the server after 15 s).
+
+Use it instead of creating or running checks such as `SHOW TABLES` to explore a
+service. Read console_schema first: a cached schema needs no discovery. On an
+error, read console_read_debug for the check and report what it shows. The
+connection must be complete: unresolved variables, an incomplete address or
+missing credentials fail discovery as they would for the user. Discovery uses
+the cached schema rules below; when it fails, the user-driven triggers below
+still apply.
 
 ## REST: what to tell the user
 

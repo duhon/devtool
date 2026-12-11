@@ -128,6 +128,9 @@
     'User messages must retain literal text rather than render Markdown or HTML');
   await send('agent guide');
   await completed('Application knowledge ready: interface, discovery, services, variables.');
+  await send('agent discover');
+  await completed('repeat served from cache');
+  assert(/Discovered schema: [^;]*Discovery · OK/.test(transcript()), `The Agent must discover the check's connection: ${transcript()}`);
   assert(!document.querySelector('[data-testid="agent-sessions-rename"]'),
     'Chat naming must not show a field until the tab is double-clicked');
   await send('agent edit');

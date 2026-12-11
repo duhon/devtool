@@ -844,7 +844,8 @@ fn workspace_tools(bridge: Arc<Mutex<Option<Bridge>>>) -> Vec<Tool> {
         ("console_read_response", "Read a bounded response page. Requires service, checkId; optional offset and limit."),
         ("console_read_debug", "Read a check's current status and Debug: the error, exit code, stderr, timing and request/connection details the user sees. Requires service, checkId. Long values are clipped; read output with console_read_response."),
         ("console_read_library", "Read the user's Templates or jq Functions as written: those of the service, then the Global ones. Requires service and kind (templates or functions); optional offset and limit."),
-        ("console_schema", "Read a bounded page of the schema the service module discovered for the active check. Requires service; optional offset and limit."),
+        ("console_schema", "Read a bounded page of the schema the service module discovered for a check's connection (tables, endpoints, methods, …). Requires service; optional checkId (default: the active check), offset and limit. Use it before probing the service with checks."),
+        ("console_discover", "Discover a check's connection now, as the user's Discover does, and return a bounded page of its schema. No approval: it only reads service metadata. Limits: one at a time, 3 per turn, once a minute per connection (sooner returns the cached schema), stopped after 30 s. Requires service, checkId; optional offset and limit."),
         ("console_edit_check", "Edit a check's title, request, or both through editor/Undo. Requires service, checkId, revision and at least one of title/request. Omit request for rename-only. title is a plain name without #check or #request."),
         ("console_create_check", "Append a check through the editor/Undo. Requires service, revision, title, request; title is a plain name without #check or #request because the app adds the marker. Optional checkId reuses its connection locally."),
         ("console_select_service", "Select a visible Console service. Requires service."),
@@ -870,6 +871,8 @@ fn workspace_tools(bridge: Arc<Mutex<Option<Bridge>>>) -> Vec<Tool> {
                 parameters["anyOf"]=json!([{"required":["title"]},{"required":["request"]}]);
             } else if name=="console_create_check" {
                 parameters["required"]=json!(["service","revision","title","request"]);
+            } else if name=="console_discover" {
+                parameters["required"]=json!(["service","checkId"]);
             }
             parameters
         })
