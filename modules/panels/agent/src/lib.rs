@@ -161,6 +161,8 @@ pub struct Agent {
     options: Value,
     session: Option<u64>,
     names: BTreeMap<u64, String>,
+    /// The id the next session gets (none before the list came).
+    next_session: Option<u64>,
     chats: BTreeMap<String, Chat>,
     /// What `chats` holds in kv.
     saved: Option<String>,
@@ -258,7 +260,8 @@ impl Agent {
         }
     }
 
-    /// Chats of sessions that no longer exist close; blank ones go.
+    /// Chats of sessions that no longer exist close; blank ones go. A session newer than the
+    /// list (another window made it since) is not one of them.
     fn close_orphans(&mut self) {
         if !self.loaded || self.session.is_none() {
             return;
@@ -267,7 +270,13 @@ impl Agent {
         let orphans: Vec<String> = self
             .chats
             .values()
-            .filter(|chat| chat.closed.is_none() && !self.names.contains_key(&chat.console_session))
+            .filter(|chat| {
+                chat.closed.is_none()
+                    && !self.names.contains_key(&chat.console_session)
+                    && self
+                        .next_session
+                        .is_none_or(|next| chat.console_session < next)
+            })
             .map(|chat| chat.id.clone())
             .collect();
         for id in orphans {
@@ -995,6 +1004,9 @@ struct Session {
 struct Library {
     current: u64,
     sessions: Vec<Session>,
+    /// The id the next session gets: those below it that are not listed were deleted.
+    #[serde(default)]
+    next: Option<u64>,
 }
 
 impl Module for Agent {
@@ -1062,6 +1074,7 @@ impl Module for Agent {
                 self.names = std::iter::once((0, "Temporary".to_owned()))
                     .chain(library.sessions.into_iter().map(|s| (s.id, s.name)))
                     .collect();
+                self.next_session = library.next;
                 let switched = self.session != Some(library.current);
                 self.session = Some(library.current);
                 self.close_orphans();

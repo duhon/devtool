@@ -5,6 +5,8 @@
 
 pub mod activity;
 pub mod agent;
+#[cfg(target_arch = "wasm32")]
+pub mod channel;
 pub mod document;
 pub mod editor;
 pub mod events;

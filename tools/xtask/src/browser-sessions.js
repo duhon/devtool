@@ -234,11 +234,33 @@
       &&editorOf('console-editor',doc).getValue()==='','New windows must not resume a named session');
     await activateSession(a,doc);
     assert(editorOf('console-editor',doc).getValue().includes('session-a-rest'),'Named checks must persist across application instances');
+    // A session is shown by one window: the one that had it goes back to the temporary session.
+    await wait(()=>current()===0,'A session opened in another window must leave this one');
+    await wait(()=>document.querySelector('[data-testid="app-notice"]')?.textContent.includes('opened in another window'),
+      'The window that left its session must say why');
+    // The frame covers this window: it steps aside while this window is used.
+    frame.style.visibility='hidden';
+    await click(testid('app-notice').querySelector('button'));
+    await sessionPanel();
+    await testDriver.deleteSession(a);
+    await wait(()=>testid('console-sessions-status').textContent.includes('open in another window'),
+      ()=>`A session another window shows must not be deleted: ${testid('console-sessions-status').textContent}`);
+    assert(document.querySelector(`[data-testid="session-${a}"]`),'The refused session must stay listed');
+    frame.style.visibility='visible';
     await click(testid('console-hints-toggle',doc));
     await wait(()=>doc.querySelector('[data-testid="console-hints"]')&&editorOf('console-hints',doc));
     editorOf('console-hints',doc).setValue('#target\nhttps://other-window.invalid\n');
     await wait(()=>testid('console-hints-status',doc).textContent.includes('Hints save · OK'));
+    // Sessions another window makes or deletes reach this window's list.
+    const other=await testDriver.createSession(a,'Other window',doc);
+    await wait(()=>document.querySelector(`[data-testid="session-${other}"]`),
+      'A session another window made must be listed here');
+    await testDriver.deleteSession(other,doc);
+    await wait(()=>!document.querySelector(`[data-testid="session-${other}"]`),
+      'A session another window deleted must leave the list here');
+    await activateSession(a,doc);
   } finally { frame.remove(); }
+  await activateSession(a);
   // The Dictionary is shared by all windows through Local: another window's save shows when the panel is shown again.
   const reopen=async()=>{await testDriver.closePanel('dictionary');await open('dictionary');};
   const activeSet=doc=>doc.querySelector('[data-testid="dictionary-panel"] [role="tab"][aria-selected="true"]').textContent;

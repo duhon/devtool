@@ -84,9 +84,23 @@ pub fn reload(root: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// The element of the App's root: a window showing it is an App window.
+pub const ROOT: &str = ".console-root";
+/// The channel App windows tell each other on that what sources apply changed.
+pub const SOURCES_CHANNEL: &str = "services-sources";
+
 /// Refuses while another window of the extension shows the App (an element matching `root`).
 #[cfg(target_arch = "wasm32")]
 pub fn ensure_single_window(root: &str) -> Result<(), String> {
+    if other_window(root)? {
+        return Err("Close other Services DevTools windows before updating or reloading, to preserve their requests and unsaved work.".into());
+    }
+    Ok(())
+}
+
+/// Whether another window of the extension shows the App (an element matching `root`).
+#[cfg(target_arch = "wasm32")]
+pub fn other_window(root: &str) -> Result<bool, String> {
     let extension = get(&get(&js_sys::global(), "chrome"), "extension");
     let views = call(&extension, "getViews", &[]).map_err(error)?;
     for view in js_sys::Array::from(&views).iter() {
@@ -100,8 +114,8 @@ pub fn ensure_single_window(root: &str) -> Result<(), String> {
                 .map_err(error)?
                 .is_null()
         {
-            return Err("Close other Services DevTools windows before updating or reloading, to preserve their requests and unsaved work.".into());
+            return Ok(true);
         }
     }
-    Ok(())
+    Ok(false)
 }

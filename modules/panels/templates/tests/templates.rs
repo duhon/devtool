@@ -1,6 +1,6 @@
-use serde_json::json;
+use serde_json::{Value, json};
 use services_module_templates::{Msg, Templates};
-use services_sdk::{Event, Module};
+use services_sdk::{Cmd, Event, Module};
 
 fn templates() -> Templates {
     Templates::with(
@@ -10,6 +10,13 @@ fn templates() -> Templates {
     )
 }
 
+fn reply(templates: &mut Templates, tag: &str, value: Value) -> Vec<Cmd> {
+    templates.update(Event::Reply {
+        tag: tag.into(),
+        result: Ok(value),
+    })
+}
+
 #[test]
 fn edits_are_saved_at_once_into_the_local_file() {
     let mut templates = templates();
@@ -17,6 +24,15 @@ fn edits_are_saved_at_once_into_the_local_file() {
         msg: Msg::Edit,
         value: Some("@mine Mine\nGET /mine".into()),
     });
+    assert!(commands.iter().any(|c| c.name == "lock.acquire"));
+    let read = reply(&mut templates, "templates", Value::Null);
+    assert_eq!(read[0].name, "sources.read");
+    // Another window saved another section meanwhile: it stays.
+    let commands = reply(
+        &mut templates,
+        "fresh",
+        json!([{"source": "Local", "text": r#"{"rest": {"requests": "@old Old\nGET /", "headers": "@h H\nX: 1"}}"#}]),
+    );
     let saved = commands
         .iter()
         .find(|command| command.name == "sources.write")
@@ -25,6 +41,7 @@ fn edits_are_saved_at_once_into_the_local_file() {
     let file: serde_json::Value =
         serde_json::from_str(saved.args()["text"].as_str().unwrap()).unwrap();
     assert_eq!(file["rest"]["requests"], "@mine Mine\nGET /mine");
+    assert_eq!(file["rest"]["headers"], "@h H\nX: 1");
     assert_eq!(
         templates.library()["rest"]["requests"],
         "@mine Mine\nGET /mine"
@@ -50,7 +67,7 @@ fn unparsable_edits_are_saved_with_their_error() {
     assert!(
         commands
             .iter()
-            .any(|command| command.name == "sources.write")
+            .any(|command| command.name == "lock.acquire")
     );
     assert_eq!(templates.library()["rest"]["headers"], "no name");
 }
@@ -99,9 +116,7 @@ fn global_syntax_errors_are_saved_and_shown_with_a_line_number() {
         .expect("error");
     assert!(status.args()["text"].as_str().unwrap().contains("Line 3"));
     assert_eq!(templates.library()["*"]["*"], text);
-    let saved = templates.update(Event::Reply {
-        tag: "save".into(),
-        result: Ok(serde_json::Value::Null),
-    });
-    assert_eq!(saved[0].args()["indicator"], "error");
+    let saved = reply(&mut templates, "save", Value::Null);
+    assert_eq!(saved[0].name, "lock.release");
+    assert_eq!(saved[1].args()["indicator"], "error");
 }

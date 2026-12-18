@@ -1,4 +1,4 @@
-use serde_json::json;
+use serde_json::{Value, json};
 use services_module_functions::{Functions, Msg};
 use services_sdk::{Cmd, Event, Module};
 
@@ -14,6 +14,24 @@ fn edit(functions: &mut Functions, text: &str) -> Vec<Cmd> {
         msg: Msg::Edit,
         value: Some(text.into()),
     })
+}
+
+fn reply(functions: &mut Functions, tag: &str, value: Value) -> Vec<Cmd> {
+    functions.update(Event::Reply {
+        tag: tag.into(),
+        result: Ok(value),
+    })
+}
+
+/// Grants the save lock and answers the fresh read with `file`: the commands of the write.
+fn write(functions: &mut Functions, file: &str) -> Vec<Cmd> {
+    let read = reply(functions, "functions", Value::Null);
+    assert_eq!(read[0].name, "sources.read");
+    reply(
+        functions,
+        "fresh",
+        json!([{"source": "Local", "text": file}]),
+    )
 }
 
 fn select(functions: &mut Functions, tab: &str) {
@@ -39,6 +57,10 @@ fn status(commands: &[Cmd]) -> Option<(String, String)> {
 fn service_edits_are_saved_and_contributed() {
     let mut functions = functions();
     let commands = edit(&mut functions, "def pick(k): .tree[k];");
+    assert!(commands.iter().any(|c| c.name == "lock.acquire"));
+    assert!(status(&commands).is_none());
+    // Another window saved the Global definitions meanwhile: they stay.
+    let commands = write(&mut functions, r#"{"*": "def h: 2;\n"}"#);
     let saved = commands
         .iter()
         .find(|c| c.name == "sources.write")
@@ -48,21 +70,27 @@ fn service_edits_are_saved_and_contributed() {
         serde_json::from_str(saved.args()["text"].as_str().unwrap()).unwrap();
     assert_eq!(
         file,
-        json!({"*": "def g: 1;\n", "alpha": "def pick(k): .tree[k];"})
+        json!({"*": "def h: 2;\n", "alpha": "def pick(k): .tree[k];"})
     );
     let contributed = commands
         .iter()
         .find(|c| c.name == "editor.contribute")
         .expect("contributed");
     assert_eq!(contributed.args()["functions"], file);
-    assert!(status(&commands).is_none());
+
+    // An edit while the file is written waits for it, then is saved under the lock again.
+    let commands = edit(&mut functions, "def pick: 1;");
+    assert!(!commands.iter().any(|c| c.name == "lock.acquire"));
+    let commands = reply(&mut functions, "save", Value::Null);
+    assert_eq!(commands[0].name, "lock.release");
+    assert!(commands.iter().any(|c| c.name == "lock.acquire"));
 }
 
 #[test]
 fn errors_are_saved_and_shown_with_the_tab_and_its_own_line() {
     let mut functions = functions();
     let commands = edit(&mut functions, "def a: 1;\ndef b: nope;");
-    assert!(commands.iter().any(|c| c.name == "sources.write"));
+    assert!(commands.iter().any(|c| c.name == "lock.acquire"));
     let (text, indicator) = status(&commands).expect("status");
     assert_eq!(indicator, "error");
     assert!(text.starts_with("ERROR: alpha: Line 2"), "{text}");

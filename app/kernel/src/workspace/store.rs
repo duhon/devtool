@@ -1,9 +1,15 @@
 //! The workspace of this window: the session library, the current session and its saving
 //! queue — edits merge into the saved session one at a time, a save error stops further
 //! changes until a session is selected again.
+//!
+//! Windows share the library, not sessions: a window holds the Web Lock `session:<id>` of the
+//! named session it shows, and one opening it elsewhere takes it away (the first window goes
+//! back to the temporary session). A session another window holds cannot be deleted. When
+//! a window changes the session list (copy, delete, rename, forget), the others read it again.
 
 use crate::Callback;
-use crate::js::{error, window};
+use crate::channel::Channel;
+use crate::js::{call, error, get, set, window};
 use crate::storage::database::Database;
 use crate::workspace::{Library, Snapshot};
 use js_sys::Promise;
@@ -11,16 +17,37 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
-use wasm_bindgen::JsValue;
+use wasm_bindgen::{JsCast, JsValue, closure::Closure};
 use wasm_bindgen_futures::{JsFuture, future_to_promise, spawn_local};
 
 const KEY: &str = "servicesConsole.sessions.v1";
+/// The channel windows tell each other the session list changed on.
+const CHANNEL: &str = "services-sessions";
+
+fn lock_name(id: u64) -> String {
+    format!("session:{id}")
+}
 pub type Shared = Rc<RefCell<Store>>;
 /// The workspace the App works on; [`Shared`] between the App and the Host link.
 pub struct Store {
     pub library: Library,
     pub error: Option<String>,
     persistence: Rc<Persistence>,
+    channel: Option<Channel>,
+}
+/// The lock of the session this window shows: `release` lets it go once granted.
+struct Claim {
+    id: u64,
+    release: Rc<RefCell<Option<js_sys::Function>>>,
+    released: Rc<Cell<bool>>,
+}
+impl Claim {
+    fn release(&self) {
+        self.released.set(true);
+        if let Some(release) = self.release.borrow_mut().take() {
+            let _ = release.call0(&JsValue::NULL);
+        }
+    }
 }
 struct Edit {
     id: u64,
@@ -37,8 +64,118 @@ struct Persistence {
     error: RefCell<Option<String>>,
     notify: Callback<()>,
     unsaved: Rc<Cell<bool>>,
+    claim: RefCell<Option<Claim>>,
+    /// Why this window lost its session to another one; it goes back to the temporary one.
+    lost: RefCell<Option<String>>,
+    /// Another window changed the list while it was being read: read it again.
+    reading: Cell<bool>,
+    again: Cell<bool>,
 }
 impl Persistence {
+    /// Holds the lock of the session `id`, taking it from the window that had it; losing it
+    /// later is [`Store::lost`].
+    fn claim(self: &Rc<Self>, id: u64) {
+        if let Some(claim) = self.claim.borrow_mut().take() {
+            claim.release();
+        }
+        if id == 0 {
+            return;
+        }
+        let locks = get(window().navigator().as_ref(), "locks");
+        if locks.is_undefined() {
+            return;
+        }
+        let release: Rc<RefCell<Option<js_sys::Function>>> = Rc::default();
+        let released: Rc<Cell<bool>> = Rc::default();
+        let (held, gone) = (release.clone(), released.clone());
+        let callback = Closure::once_into_js(move |_: JsValue| -> Promise {
+            Promise::new(&mut |resolve, _| {
+                if gone.get() {
+                    let _ = resolve.call0(&JsValue::NULL);
+                } else {
+                    *held.borrow_mut() = Some(resolve);
+                }
+            })
+        });
+        let options = js_sys::Object::new();
+        set(&options, "steal", &JsValue::TRUE);
+        let requested = call(
+            &locks,
+            "request",
+            &[JsValue::from_str(&lock_name(id)), options.into(), callback],
+        );
+        let promise = match requested.and_then(|value| value.dyn_into::<Promise>()) {
+            Ok(promise) => promise,
+            Err(failure) => {
+                web_sys::console::error_1(&failure);
+                return;
+            }
+        };
+        *self.claim.borrow_mut() = Some(Claim {
+            id,
+            release,
+            released: released.clone(),
+        });
+        let this = Rc::downgrade(self);
+        spawn_local(async move {
+            let Err(failure) = JsFuture::from(promise).await else {
+                return;
+            };
+            if released.get() || get(&failure, "name").as_string().as_deref() != Some("AbortError")
+            {
+                return;
+            }
+            let Some(this) = this.upgrade() else {
+                return;
+            };
+            let mine = this
+                .claim
+                .borrow()
+                .as_ref()
+                .is_some_and(|claim| claim.id == id);
+            if mine {
+                this.claim.borrow_mut().take();
+                *this.lost.borrow_mut() = Some(
+                    "The session was opened in another window; this one is back on the temporary session".into(),
+                );
+                this.notify();
+            }
+        });
+    }
+    fn held(&self) -> Option<u64> {
+        self.claim.borrow().as_ref().map(|claim| claim.id)
+    }
+    /// Another window changed the session list: reads the library for [`Store::refresh`].
+    fn reread(self: &Rc<Self>) {
+        if self.reading.replace(true) {
+            self.again.set(true);
+            return;
+        }
+        let this = self.clone();
+        spawn_local(async move {
+            loop {
+                this.again.set(false);
+                match this.database.load().await {
+                    Ok(Some(library)) => {
+                        let mut latest = this.latest.borrow_mut();
+                        if latest
+                            .as_ref()
+                            .is_none_or(|known| known.revision <= library.revision)
+                        {
+                            *latest = Some(library);
+                        }
+                    }
+                    Ok(None) => {}
+                    Err(failure) => web_sys::console::error_1(&failure.into()),
+                }
+                if !this.again.get() {
+                    break;
+                }
+            }
+            this.reading.set(false);
+            this.notify();
+        });
+    }
     fn notify(&self) {
         let notify = self.notify.clone();
         spawn_local(async move {
@@ -184,20 +321,50 @@ impl Store {
         notify: Callback<()>,
         unsaved: Rc<Cell<bool>>,
     ) -> Self {
+        let persistence = Rc::new(Persistence {
+            database,
+            pending: RefCell::new(None),
+            running: Cell::new(false),
+            tail: RefCell::new(Promise::resolve(&JsValue::UNDEFINED)),
+            latest: RefCell::new(None),
+            error: RefCell::new(None),
+            notify,
+            unsaved,
+            claim: RefCell::new(None),
+            lost: RefCell::new(None),
+            reading: Cell::new(false),
+            again: Cell::new(false),
+        });
+        let this = Rc::downgrade(&persistence);
+        let channel = Channel::listen(CHANNEL, move || {
+            if let Some(this) = this.upgrade() {
+                this.reread();
+            }
+        })
+        .map_err(|failure| web_sys::console::error_1(&failure.into()))
+        .ok();
+        persistence.claim(library.current);
         Self {
             library,
             error,
-            persistence: Rc::new(Persistence {
-                database,
-                pending: RefCell::new(None),
-                running: Cell::new(false),
-                tail: RefCell::new(Promise::resolve(&JsValue::UNDEFINED)),
-                latest: RefCell::new(None),
-                error: RefCell::new(None),
-                notify,
-                unsaved,
-            }),
+            persistence,
+            channel,
         }
+    }
+    /// Tells the other windows the session list changed.
+    fn announce(&self) {
+        if let Some(channel) = &self.channel {
+            channel.post();
+        }
+    }
+    /// Whether this window has to leave its session: the App then selects the temporary
+    /// session, and the App on it shows [`Store::take_lost`].
+    pub fn lost(&self) -> bool {
+        self.persistence.lost.borrow().is_some()
+    }
+    /// Why this window left its session, once.
+    pub fn take_lost(&self) -> Option<String> {
+        self.persistence.lost.borrow_mut().take()
     }
     pub fn saving(&self) -> bool {
         self.persistence.running.get()
@@ -217,13 +384,21 @@ impl Store {
     }
     /// Takes in what another window saved, keeping this window's current snapshot.
     pub fn refresh(&mut self) {
-        if let Some(mut latest) = self.persistence.latest.borrow_mut().take() {
-            let local = self.library.snapshot().clone();
-            latest.temporary = self.library.temporary.clone();
-            if latest.select(self.library.current).is_ok() {
-                *latest.snapshot_mut() = local;
-                self.library = latest;
-            }
+        let Some(mut latest) = self.persistence.latest.borrow_mut().take() else {
+            return;
+        };
+        if latest.revision < self.library.revision {
+            return;
+        }
+        let local = self.library.snapshot().clone();
+        latest.temporary = self.library.temporary.clone();
+        if latest.select(self.library.current).is_ok() {
+            *latest.snapshot_mut() = local;
+            self.library = latest;
+        } else {
+            *self.persistence.lost.borrow_mut() = Some(
+                "The session was deleted in another window; this one is back on the temporary session".into(),
+            );
         }
     }
     pub fn update(&mut self, update: impl FnOnce(&mut Snapshot)) -> Result<(), String> {
@@ -268,9 +443,15 @@ impl Store {
         let id = next.current;
         next.temporary = store.library.temporary.clone();
         store.library = next;
+        store.persistence.claim(id);
+        store.announce();
         Ok(id)
     }
     pub async fn delete(shared: &Shared, id: u64) -> Result<u64, String> {
+        let held = shared.borrow().persistence.held();
+        if held != Some(id) && Self::elsewhere(id).await? {
+            return Err("The session is open in another window; close it there first".into());
+        }
         Self::flush(shared).await?;
         let database = shared.borrow().persistence.database.clone();
         let active = shared.borrow().library.current;
@@ -289,6 +470,10 @@ impl Store {
         }
         let active = next.current;
         store.library = next;
+        if store.persistence.held() != Some(active) {
+            store.persistence.claim(active);
+        }
+        store.announce();
         Ok(active)
     }
     pub async fn rename(shared: &Shared, id: u64, name: String) -> Result<(), String> {
@@ -308,6 +493,7 @@ impl Store {
         *next.snapshot_mut() = store.library.snapshot().clone();
         store.persistence.latest.borrow_mut().take();
         store.library = next;
+        store.announce();
         Ok(())
     }
     /// Removes what every session keeps for `service`, including this window's temporary
@@ -337,6 +523,7 @@ impl Store {
         }
         store.persistence.latest.borrow_mut().take();
         store.library = next;
+        store.announce();
         Ok(())
     }
     pub async fn select(shared: &Shared, id: u64) -> Result<u64, String> {
@@ -351,13 +538,48 @@ impl Store {
             latest.select(id)?;
             store.library = latest;
         } else {
-            shared.borrow_mut().library.select(0)?;
+            // The list may have changed meanwhile (the session this window left was deleted).
+            let latest = database.load().await.ok().flatten();
+            let mut store = shared.borrow_mut();
+            match latest {
+                Some(mut latest) if latest.revision >= store.library.revision => {
+                    latest.temporary = store.library.temporary.clone();
+                    latest.select(0)?;
+                    store.library = latest;
+                }
+                _ => store.library.select(0)?,
+            }
         }
         let persistence = shared.borrow().persistence.clone();
+        persistence.claim(id);
         *persistence.error.borrow_mut() = None;
         *persistence.tail.borrow_mut() = Promise::resolve(&JsValue::UNDEFINED);
         persistence.latest.borrow_mut().take();
         persistence.unsaved.set(false);
         Ok(id)
+    }
+    /// Whether another window holds the session `id`.
+    async fn elsewhere(id: u64) -> Result<bool, String> {
+        let locks = get(window().navigator().as_ref(), "locks");
+        if locks.is_undefined() {
+            return Ok(false);
+        }
+        let query = call(&locks, "query", &[])
+            .and_then(|value| value.dyn_into::<Promise>())
+            .map_err(error)?;
+        let state = JsFuture::from(query).await.map_err(error)?;
+        let name = lock_name(id);
+        let held = js_sys::Array::from(&get(&state, "held"));
+        Ok(held
+            .iter()
+            .any(|lock| get(&lock, "name").as_string().as_deref() == Some(name.as_str())))
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        if let Some(claim) = self.persistence.claim.borrow_mut().take() {
+            claim.release();
+        }
     }
 }

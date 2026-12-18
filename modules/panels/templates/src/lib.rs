@@ -9,11 +9,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use services_contracts::templates::{self, Library};
 use services_sdk::{Cmd, Event, Module, Subscriptions, cmd, ui};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SOURCES: &str = "local";
 const DOCUMENT: &str = "document";
 const FILE: &str = "templates.json";
+/// The lock the windows that save the file share.
+const LOCK: &str = "templates";
+const FRESH: &str = "fresh";
+const SAVE: &str = "save";
 const TAB: &str = "templates-section-";
 /// The global templates' service and section.
 const ALL: &str = "*";
@@ -48,6 +52,12 @@ pub struct Templates {
     selected: BTreeMap<String, String>,
     /// Every section, as saved.
     library: Library,
+    /// The (service, section)s edited since the last save.
+    edited: BTreeSet<(String, String)>,
+    /// The (service, section)s the save under way writes.
+    writing: BTreeSet<(String, String)>,
+    /// A save is under way: further edits wait for it.
+    saving: bool,
 }
 
 impl Templates {
@@ -122,18 +132,68 @@ impl Templates {
         cmd::contribute(&json!({ "templates": self.library() }))
     }
 
-    fn save(&self) -> Cmd {
+    /// Saves the edits: every window edits the same file, so under a shared lock the edited
+    /// sections go into the file read afresh, keeping what other windows saved.
+    fn save(&mut self) -> Vec<Cmd> {
+        if self.saving || self.edited.is_empty() {
+            return Vec::new();
+        }
+        self.saving = true;
+        vec![cmd::lock(LOCK, LOCK)]
+    }
+
+    /// Takes the file read, keeping the edits not saved yet.
+    fn reread(&mut self, files: &Value) {
+        let mine = std::mem::take(&mut self.library);
+        self.read(files);
+        for (service, section) in self.edited.iter().chain(&self.writing) {
+            let text = mine
+                .get(service)
+                .and_then(|sections| sections.get(section))
+                .cloned()
+                .unwrap_or_default();
+            self.library
+                .entry(service.clone())
+                .or_default()
+                .insert(section.clone(), text);
+        }
+    }
+
+    /// The file read under the lock: the edits go into it.
+    fn write(&mut self, files: &Value) -> Vec<Cmd> {
+        self.writing = std::mem::take(&mut self.edited);
+        self.reread(files);
         let text = serde_json::to_string_pretty(&self.library).unwrap_or_default();
-        cmd::sources_write("save", FILE, &text)
+        vec![cmd::sources_write(SAVE, FILE, &text), self.contribution()]
+    }
+
+    /// The save ended: the lock goes; after a failure the edits wait for the next one.
+    fn saved_file(&mut self, failure: Option<String>) -> Vec<Cmd> {
+        self.saving = false;
+        let writing = std::mem::take(&mut self.writing);
+        let mut commands = vec![cmd::unlock(LOCK)];
+        if let Some(failure) = failure {
+            self.edited.extend(writing);
+            commands.push(cmd::status(&said(&format!("ERROR: {failure}")), "error"));
+            return commands;
+        }
+        commands.push(
+            self.problem()
+                .unwrap_or_else(|| cmd::status(&said("Templates saved · OK"), "ok")),
+        );
+        commands.extend(self.save());
+        commands
     }
 
     fn edit(&mut self, text: String) -> Vec<Cmd> {
         let (service, section) = self.scope();
         self.library
-            .entry(service)
+            .entry(service.clone())
             .or_default()
-            .insert(section, text);
-        let mut commands = vec![self.save(), self.contribution()];
+            .insert(section.clone(), text);
+        self.edited.insert((service, section));
+        let mut commands = self.save();
+        commands.push(self.contribution());
         commands.extend(self.problem());
         commands
     }
@@ -185,13 +245,20 @@ impl Module for Templates {
                     Vec::new()
                 }
                 (SOURCES, Ok(files)) => {
-                    self.read(&files);
+                    self.reread(&files);
                     vec![self.contribution()]
                 }
-                ("save", Ok(_)) => vec![
-                    self.problem()
-                        .unwrap_or_else(|| cmd::status(&said("Templates saved · OK"), "ok")),
-                ],
+                (LOCK, Ok(_)) => vec![cmd::sources_read(FRESH, FILE)],
+                (FRESH, Ok(files)) => self.write(&files),
+                (SAVE, Ok(_)) => self.saved_file(None),
+                (LOCK, Err(failure)) => {
+                    self.saving = false;
+                    vec![cmd::status(
+                        &said(&format!("ERROR: {}", failure.message)),
+                        "error",
+                    )]
+                }
+                (FRESH | SAVE, Err(failure)) => self.saved_file(Some(failure.message)),
                 (_, Err(failure)) => {
                     vec![cmd::status(
                         &said(&format!("ERROR: {}", failure.message)),

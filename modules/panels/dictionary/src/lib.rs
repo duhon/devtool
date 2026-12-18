@@ -225,6 +225,8 @@ pub struct Dictionary {
     applied: Vec<(Op, Result<(), String>)>,
     /// A transaction runs.
     busy: bool,
+    /// The panel is closed: the Kernel would not hand it a lock, so the queue waits.
+    hidden: bool,
     /// Texts of sets not saved yet: invalid ones, conflicting ones and those being saved.
     drafts: Map<String, Value>,
     /// The set each draft started from: a save conflicts if another window changed it since.
@@ -328,7 +330,7 @@ impl Dictionary {
     }
 
     fn start(&mut self) -> Vec<Cmd> {
-        if self.busy || !self.ready || self.queue.is_empty() {
+        if self.busy || self.hidden || !self.ready || self.queue.is_empty() {
             return Vec::new();
         }
         self.busy = true;
@@ -590,10 +592,15 @@ impl Module for Dictionary {
 
     fn update(&mut self, event: Event<Msg>) -> Vec<Cmd> {
         match event {
-            Event::Init { .. } | Event::Workspace | Event::Shown => self.load(),
+            Event::Init { .. } | Event::Workspace => self.load(),
+            Event::Shown => {
+                self.hidden = false;
+                self.load()
+            }
             // The Kernel released the lock and dropped the pending replies: the queued changes
             // run when shown again; a save already sent is read back then.
             Event::Hidden => {
+                self.hidden = true;
                 self.busy = false;
                 self.applied.clear();
                 Vec::new()

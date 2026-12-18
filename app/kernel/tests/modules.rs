@@ -892,6 +892,39 @@ fn a_run_owns_its_calls_and_locks_until_it_finishes_or_stops() {
     assert!(modules.reply("runner", "r2:call", Ok(json!({}))).is_empty());
 }
 
+#[test]
+fn a_lock_granted_to_nobody_waiting_is_let_go() {
+    let mut modules = Modules::new("3.7.0", drivers(), Box::new(|| 42.0));
+    modules
+        .load(
+            manifest("runner", "service", 1),
+            Box::new(Linked::<Runner>::default()),
+            json!({}),
+        )
+        .unwrap();
+    let check = Check {
+        service: "runner".into(),
+        text: "go".into(),
+        ..Check::default()
+    };
+    modules.start_run("runner", "r1", check.clone(), false);
+    let effects = modules.granted("runner", "r1:lock", "pace");
+    assert!(
+        matches!(&effects[0], Effect::Driver { tag, .. } if tag == "r1:call"),
+        "the run waiting for the lock gets it"
+    );
+    modules.start_run("runner", "r2", check, false);
+    modules.cancel_run("runner", "r2");
+    // The run stopped before the browser granted its lock: holding it would block every window.
+    assert_eq!(
+        modules.granted("runner", "r2:lock", "pace"),
+        vec![Effect::Unlock {
+            module: "runner".into(),
+            name: "pace".into()
+        }]
+    );
+}
+
 /// A chat panel: watches its kv key and runs an Agent turn on Shown.
 #[derive(Default)]
 struct Chat {

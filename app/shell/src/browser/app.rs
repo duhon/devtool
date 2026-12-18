@@ -24,7 +24,7 @@ use web_sys::DragEvent;
 use yew::prelude::*;
 
 /// What marks a window showing the App.
-const ROOT: &str = ".console-root";
+const ROOT: &str = updates::ROOT;
 
 mod agent;
 mod console_panel;
@@ -161,6 +161,8 @@ pub enum Msg {
     Kernel(KernelEvent),
     /// Another window changed the kv key of a module: (module, key).
     KernelStorage(String, String),
+    /// Another window changed what sources apply: panels read their files again.
+    SourcesChanged,
     /// The test driver opens the Diff panel as a module would (`window.__testDiffArgs`).
     TestDiffOpen,
     /// Opens or closes the side panel of a panel module.
@@ -226,6 +228,10 @@ pub struct App {
     transfers: BTreeMap<String, TransferStatus>,
     /// Sessions still being cleared of removed modules.
     forgetting: usize,
+    /// The session list modules last heard of: another window may change it.
+    session_names: Vec<(u64, String)>,
+    /// Where other windows say what sources apply changed.
+    _sources_channel: Option<services_kernel::channel::Channel>,
 }
 impl Component for App {
     type Message = Msg;
@@ -304,7 +310,13 @@ impl Component for App {
             export_text: None,
             transfers: BTreeMap::new(),
             forgetting: 0,
+            session_names: Vec::new(),
+            _sources_channel: None,
         };
+        app.session_names = app.session_names();
+        if let Some(lost) = app.sessions.borrow().take_lost() {
+            app.notice = Some(Notice::new(lost));
+        }
         if migrated_console
             || saved["workspaceId"].as_str() != Some(&app.workspace_id)
             || saved.get("checkIdentities").is_none()
@@ -358,6 +370,13 @@ impl Component for App {
             app.notice = Some(Notice::new(super::error(error)));
         }
         callback.forget();
+        let link = ctx.link().clone();
+        match services_kernel::channel::Channel::listen(updates::SOURCES_CHANNEL, move || {
+            link.send_message(Msg::SourcesChanged)
+        }) {
+            Ok(channel) => app._sources_channel = Some(channel),
+            Err(error) => app.notice = Some(Notice::new(error)),
+        }
         ctx.link().send_message(Msg::KernelMounted);
         app
     }
@@ -834,6 +853,10 @@ impl Component for App {
             Msg::KernelStorage(module, key) => {
                 self.kernel.modules(|modules| modules.storage(&module, &key));
             }
+            Msg::SourcesChanged => {
+                self.kernel
+                    .apply(services_kernel::events::broadcast(services_kernel::events::workspace()));
+            }
             Msg::TogglePanel(id) => {
                 let open = self.side.as_deref() != Some(id.as_str());
                 self.close_side();
@@ -886,6 +909,12 @@ impl Component for App {
                 </div>
             </div>
         </>}
+    }
+    fn changed(&mut self, ctx: &Context<Self>, old: &Self::Properties) -> bool {
+        if ctx.props().storage_epoch != old.storage_epoch {
+            self.storage_changed(ctx);
+        }
+        true
     }
     fn rendered(&mut self, ctx: &Context<Self>, _: bool) {
         self.sync_editors(ctx);
@@ -1049,6 +1078,39 @@ impl App {
         self.notice = Some(Notice::new(format!("{operation} · ERROR · {error}")));
     }
     /// A workspace operation ended: the module that asked for it hears how.
+    fn session_names(&self) -> Vec<(u64, String)> {
+        let store = self.sessions.borrow();
+        store
+            .library
+            .sessions
+            .iter()
+            .map(|session| (session.id, session.name.clone()))
+            .collect()
+    }
+    /// The library changed: another window took or deleted this window's session (it goes
+    /// back to the temporary one) or changed the list modules show.
+    fn storage_changed(&mut self, ctx: &Context<Self>) {
+        if self.sessions.borrow().lost() {
+            if !self.session_loading {
+                self.session_loading = true;
+                let sessions = self.sessions.clone();
+                let link = ctx.link().clone();
+                spawn_local(async move {
+                    link.send_message(Msg::SessionFinished(
+                        services_kernel::workspace::store::Store::select(&sessions, 0).await,
+                    ));
+                });
+            }
+            return;
+        }
+        let names = self.session_names();
+        if names != self.session_names {
+            self.session_names = names;
+            self.kernel.apply(services_kernel::events::broadcast(
+                services_kernel::events::workspace(),
+            ));
+        }
+    }
     fn session_result(&mut self, result: Result<(), String>) {
         let Some((module, tag)) = self.session_reply.take() else {
             if let Err(error) = result {
@@ -1073,6 +1135,7 @@ impl App {
         json!({
             "current": store.library.current,
             "sessions": sessions,
+            "next": store.library.next_id,
             "saving": store.saving(),
             "saveError": store.save_error(),
             "importError": store.error,

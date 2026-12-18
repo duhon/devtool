@@ -24,6 +24,13 @@ impl Lock {
     }
 }
 
+/// A Kernel that goes (the App remounts) lets its locks go: the other windows wait for them.
+impl Drop for Lock {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 /// The locks the modules asked for, by (module, name).
 #[derive(Default)]
 pub struct Locks(BTreeMap<(String, String), Lock>);
@@ -62,19 +69,15 @@ impl Locks {
             ],
         )
         .map_err(error)?;
-        if let Some(previous) = self.0.insert(
+        self.0.insert(
             (module.to_owned(), name.to_owned()),
             Lock { release, dropped },
-        ) {
-            previous.release();
-        }
+        );
         Ok(())
     }
 
     /// Lets the lock `name` of `module` go.
     pub fn release(&mut self, module: String, name: String) {
-        if let Some(lock) = self.0.remove(&(module, name)) {
-            lock.release();
-        }
+        self.0.remove(&(module, name));
     }
 }

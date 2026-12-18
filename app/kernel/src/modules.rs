@@ -346,6 +346,21 @@ impl Modules {
     }
 
     /// The answer to a command; a driver call, timer or lock ends with it, a stream does not.
+    /// The browser granted the lock `name` asked for under `tag`: a module that no longer waits
+    /// for it (its panel closed, its run stopped) lets it go, or the other windows wait forever.
+    pub fn granted(&mut self, id: &str, tag: &str, name: &str) -> Vec<Effect> {
+        let waits = self.loaded.get_mut(id).is_some_and(|module| {
+            module.held.contains(name) && !module.stopped(tag) && module.pending.contains_key(tag)
+        });
+        if !waits {
+            return vec![Effect::Unlock {
+                module: id.into(),
+                name: name.into(),
+            }];
+        }
+        self.reply(id, tag, Ok(Value::Null))
+    }
+
     pub fn reply(&mut self, id: &str, tag: &str, result: Result<Value, Failure>) -> Vec<Effect> {
         let Some(module) = self.loaded.get_mut(id) else {
             return Vec::new();

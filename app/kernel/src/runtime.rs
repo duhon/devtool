@@ -54,6 +54,12 @@ pub trait Platform {
     /// the module holds it.
     fn lock(&self, module: &str, name: &str, granted: Callback<()>) -> Result<(), String>;
     fn unlock(&self, module: &str, name: &str);
+    /// Refuses what would change the modules under other windows of the App.
+    fn single_window(&self) -> Result<(), String> {
+        Ok(())
+    }
+    /// Tells the other windows of the App that what sources apply changed.
+    fn sources_changed(&self) {}
     /// Takes the Host's module list; `true` when what the Kernel runs changed.
     fn modules(&self, list: &Value) -> Result<bool, String>;
     /// Starts the declared modules the Kernel lacks, `first` before the others, for the
@@ -152,8 +158,10 @@ enum Input {
     Stream(String, String, Reply),
     /// The Host answered a module's command.
     Hosted(String, String, After, Reply),
-    /// A module's timer fired or its lock was granted.
+    /// A module's timer fired.
     Timer(String, String),
+    /// A module's lock (module, tag, name) was granted.
+    Granted(String, String, String),
     /// A platform command answered later.
     Answer(String, String, Result<Value, Failure>),
     /// The wait of a repeating run is over.
@@ -518,6 +526,10 @@ impl Core {
                     registry::with(|modules| modules.reply(&module, &tag, Ok(Value::Null)));
                 self.apply(effects);
             }
+            Input::Granted(module, tag, name) => {
+                let effects = registry::with(|modules| modules.granted(&module, &tag, &name));
+                self.apply(effects);
+            }
             Input::Answer(module, tag, result) => {
                 let effects = registry::with(|modules| modules.reply(&module, &tag, result));
                 self.apply(effects);
@@ -590,7 +602,9 @@ impl Core {
                 }
                 Effect::Lock { module, tag, name } => {
                     let (m, t) = (module.clone(), tag.clone());
-                    let granted = self.callback(move |()| Input::Timer(m.clone(), t.clone()));
+                    let l = name.clone();
+                    let granted =
+                        self.callback(move |()| Input::Granted(m.clone(), t.clone(), l.clone()));
                     if let Err(error) = self.platform.lock(&module, &name, granted) {
                         queue.extend(refuse(&module, &tag, &error));
                     }
@@ -664,6 +678,11 @@ impl Core {
             "agent.options" => return answer(self.platform.agent_options(&args["options"])),
             "agent.access" => return answer(self.platform.agent_access(&Value::Null)),
             "agent.access.save" => return answer(self.platform.agent_access(&args["access"])),
+            "modules.install" | "modules.remove"
+                if let Err(error) = self.platform.single_window() =>
+            {
+                return answer(Err(Failure::new(error)));
+            }
             name => match crate::requests::hosted(name, args, self.platform.native()) {
                 Some(Hosted::Request(request, after)) => (request, after),
                 Some(Hosted::Done(value)) => return answer(Ok(value)),
@@ -771,6 +790,7 @@ impl Core {
                 self.list_modules();
             }
             (After::Sources, Reply::Result(_)) => {
+                self.platform.sources_changed();
                 // Panels read their sources' files again.
                 let effects = crate::events::broadcast(crate::events::workspace());
                 self.apply(effects);

@@ -196,6 +196,25 @@ fn chats_of_another_window_are_merged_and_closed_ones_restored() {
     assert!(view.contains("agent-message-user-u"), "{view}");
 }
 
+#[test]
+fn chats_of_a_session_another_window_just_made_stay_open() {
+    let mut agent = loaded();
+    let list =
+        |next: u64| json!({"current": 1, "sessions": [{"id": 1, "name": "Work"}], "next": next});
+    reply(&mut agent, "sessions", list(2));
+    // Session 2 was made in another window after this one read the list.
+    let chats = json!({"w2-1": {"id": "w2-1", "title": "Other window", "draft": "",
+        "messages": [{"id": "u", "role": "user", "text": "hello"}],
+        "options": {}, "console_session": 2, "updated": 1.0, "created": 1.0}});
+    let cmds = reply(&mut agent, "chats", chats);
+    let saved = &find(&cmds, "kv.put").args()["value"];
+    assert!(saved["w2-1"]["closed"].is_null(), "{saved}");
+    // A later list without it: the session was deleted.
+    let cmds = reply(&mut agent, "sessions", list(3));
+    let saved = &find(&cmds, "kv.put").args()["value"];
+    assert!(saved["w2-1"]["closed"].is_number(), "{saved}");
+}
+
 fn select(agent: &mut Agent, chat: &str) -> Vec<Cmd> {
     agent.update(Event::Ui {
         msg: Msg::Select,

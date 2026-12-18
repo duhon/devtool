@@ -273,3 +273,32 @@ fn another_windows_save_replaces_the_shown_set() {
     let view = format!("{:?}", dictionary.view());
     assert!(view.contains("\"A: other\""), "{view}");
 }
+
+#[test]
+fn a_closed_panel_saves_its_queued_changes_when_shown_again() {
+    let mut dictionary = dictionary();
+    ui(
+        &mut dictionary,
+        Msg::Tab(String::new()),
+        "dictionary-set-dev",
+    );
+    ui(&mut dictionary, Msg::Edit, "HOST: edited.test");
+    dictionary.update(Event::Hidden);
+    // Another window's save arrives while closed: the queue waits instead of locking.
+    let commands = dictionary.update(Event::Reply {
+        tag: "sources".into(),
+        result: Ok(files(&local())),
+    });
+    assert!(!commands.contains(&cmd::lock("dictionary", "dictionary")));
+    dictionary.update(Event::Shown);
+    let commands = dictionary.update(Event::Reply {
+        tag: "sources".into(),
+        result: Ok(files(&local())),
+    });
+    assert!(commands.contains(&cmd::lock("dictionary", "dictionary")));
+    let commands = transact(&mut dictionary, local());
+    assert_eq!(
+        saved(&commands)["sets"]["dev"]["HOST"],
+        json!("edited.test")
+    );
+}

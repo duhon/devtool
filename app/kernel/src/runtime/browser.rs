@@ -64,6 +64,17 @@ impl Platform for Browser {
         self.transport.is_native()
     }
 
+    fn single_window(&self) -> Result<(), String> {
+        if crate::updates::other_window(crate::updates::ROOT)? {
+            return Err("Close other Services DevTools windows before installing or removing modules: their Host would restart under their requests.".into());
+        }
+        Ok(())
+    }
+
+    fn sources_changed(&self) {
+        crate::channel::Channel::announce(crate::updates::SOURCES_CHANNEL);
+    }
+
     fn connect(&self) {
         self.transport.connect();
     }
