@@ -1,5 +1,12 @@
 # Release notes
 
+## 6.5.0
+
+- The Agent looks up a check's connection itself (`console_discover`) instead of asking to
+  run probe checks: no approval, one at a time, at most 3 per turn, once a minute per
+  connection (the saved schema otherwise), stopped after 30 s.
+- MySQL 4.3.2: a discovery query is stopped on the server after 15 s.
+
 ## 6.4.0
 
 - History compares two runs: tick them and Diff shows the older on the left, highlighted

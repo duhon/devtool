@@ -1,5 +1,9 @@
 # MySQL module release notes
 
+## 4.3.2
+
+- Discovering a connection stops its query on the server after 15 s.
+
 ## 4.3.1
 
 - A `#target` given by a variable (`{{.var.…}}`) runs: the `mysql://` check waits for the variables to resolve.
