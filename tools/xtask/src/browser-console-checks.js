@@ -693,6 +693,7 @@
     await wait(() => find('.status-bar').textContent.startsWith('Request · ')
       && find('.status-bar').textContent.includes('OK'),
       'An ordinary request must use only its own status, independent of the retained panel error');
+    const own = sessionId();
     const frame = document.createElement('iframe');
     frame.src = location.href;
     frame.style.cssText = 'position:fixed;inset:0;width:100vw;height:100vh;z-index:9999';
@@ -700,7 +701,7 @@
     try {
       await wait(() => frame.contentDocument?.querySelector('[data-testid="console-hints-toggle"]'));
       const doc = frame.contentDocument;
-      await activateSession(sessionId(), doc);
+      await activateSession(own, doc);
       await click(testid('console-hints-toggle', doc));
       await wait(() => doc.querySelector('[data-testid="console-hints"]')
         && editorOf('console-hints', doc).getValue() === '{{incomplete:',
@@ -708,6 +709,9 @@
     } finally {
       frame.remove();
     }
+    // The session moved to the other window; this one takes it back.
+    await wait(() => sessionId() === 0, 'A session opened in another window must leave this one');
+    await activateSession(own);
     await openPanel('hints');
     assert(editorOf('console-hints').getValue() === '{{incomplete:', 'A request must not discard an invalid hints draft');
     editorOf('console-hints').setValue(originalHints);
