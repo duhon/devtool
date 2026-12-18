@@ -2,7 +2,7 @@
   "id": "dictionary",
   "kind": "panel",
   "name": "Dictionary",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "description": "Named sets of variables ({{set:name}}), saved as you edit and synced with sources in Settings.",
   "abi": 2,
   "app": ">=6.0.0",

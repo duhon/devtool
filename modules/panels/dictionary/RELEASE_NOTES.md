@@ -1,5 +1,10 @@
 # Dictionary panel release notes
 
+## 5.0.1
+
+- A closed panel keeps its unsaved changes until shown again instead of holding the
+  save lock other windows wait for.
+
 ## 5.0.0
 
 - Every set is a first-level node of the variable tree: `{{.<set>.NAME}}` (was

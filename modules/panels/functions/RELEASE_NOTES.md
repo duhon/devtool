@@ -1,5 +1,9 @@
 # Functions panel release notes
 
+## 1.0.1
+
+- Saves only your edits over the freshly read file under a lock shared by all windows.
+
 ## 1.0.0
 
 - Experimental. New Functions panel: jq definitions (`def name(a; b): …;`) of the current service and a Global

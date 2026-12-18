@@ -1,5 +1,15 @@
 # Release notes
 
+## 6.6.0
+
+- Windows work in different sessions: opening a session another window shows moves that
+  window to the temporary session with a notice; a session open in another window cannot be
+  deleted; new, renamed and deleted sessions show in every window.
+- Templates and Functions saved in two windows no longer overwrite each other; source
+  changes show in the other windows; modules are installed or removed with one window open.
+- A closed panel no longer holds a lock other windows wait for (Dictionary saves hung).
+- Agent 4.2.1, Dictionary 5.0.1, Functions 1.0.1, Templates 5.0.1.
+
 ## 6.5.0
 
 - The Agent looks up a check's connection itself (`console_discover`) instead of asking to

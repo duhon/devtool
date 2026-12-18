@@ -2,7 +2,7 @@
   "id": "templates",
   "kind": "panel",
   "name": "Templates",
-  "version": "5.0.0",
+  "version": "5.0.1",
   "description": "Templates of whole checks and sections that completion inserts by @name.",
   "abi": 2,
   "app": ">=6.0.0",

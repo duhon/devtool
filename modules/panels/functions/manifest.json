@@ -2,7 +2,7 @@
   "id": "functions",
   "kind": "panel",
   "name": "Functions",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "jq functions of each service and global ones that {{$name(args)}} runs on the variable tree.",
   "abi": 2,
   "app": ">=6.0.0",

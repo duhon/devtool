@@ -1,5 +1,9 @@
 # Templates panel release notes
 
+## 5.0.1
+
+- Saves only your edits over the freshly read file under a lock shared by all windows.
+
 ## 5.0.0
 
 - Templates are functions: `@name(param: {{:services}}, type: "qa" | "stage" = "qa") Description`.

@@ -1,5 +1,10 @@
 # Agent panel release notes
 
+## 4.2.1
+
+- Chats of a session another window just made stay open (an empty "Chat 1" no longer
+  appears with two windows).
+
 ## 4.2.0
 
 - Keeps working when you switch to another panel: the Agent button's light blinks green
