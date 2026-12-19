@@ -180,3 +180,73 @@ fn a_sync_opens_each_conflict_in_diff_and_resolves_it_on_done() {
     });
     assert!(names(&cmds).contains(&"modules.check"));
 }
+
+#[test]
+fn a_sync_sends_new_secret_values_to_github_only_once_confirmed() {
+    let mut settings = Settings::default();
+    settings.update(Event::Init {
+        settings: json!({}),
+    });
+    settings.update(Event::Ui {
+        msg: Msg::Tab,
+        value: Some("settings-tab-sources".into()),
+    });
+    settings.update(Event::Reply {
+        tag: "sources".into(),
+        result: Ok(json!({"sources": [{"slug": "team", "name": "Team"}]})),
+    });
+    let cmds = settings.update(Event::Ui {
+        msg: Msg::Sync("team".into()),
+        value: None,
+    });
+    assert_eq!(cmds[0].args()["confirmed"], false);
+    settings.update(Event::Reply {
+        tag: "sync".into(),
+        result: Ok(json!({"sensitive": ["dev.API_TOKEN"]})),
+    });
+    let view = format!("{:?}", settings.view());
+    assert!(view.contains("dev.API_TOKEN"), "{view}");
+    let cmds = settings.update(Event::Ui {
+        msg: Msg::SendSensitive(true),
+        value: None,
+    });
+    assert_eq!(cmds[0].name, "sources.sync");
+    assert_eq!(cmds[0].args()["confirmed"], true);
+
+    settings.update(Event::Reply {
+        tag: "sync".into(),
+        result: Ok(
+            json!({"conflicts": [{"file": "dictionary.json", "left": "{}", "right": "{}"}]}),
+        ),
+    });
+    settings.update(Event::Reply {
+        tag: "diff".into(),
+        result: Ok(json!({"text": "{\"a\":1}"})),
+    });
+    settings.update(Event::Reply {
+        tag: "resolve".into(),
+        result: Ok(json!({"sensitive": ["dev.API_TOKEN"]})),
+    });
+    let cmds = settings.update(Event::Ui {
+        msg: Msg::SendSensitive(true),
+        value: None,
+    });
+    assert_eq!(cmds[0].name, "sources.resolve");
+    assert_eq!(cmds[0].args()["text"], "{\"a\":1}");
+    assert_eq!(cmds[0].args()["confirmed"], true);
+
+    settings.update(Event::Ui {
+        msg: Msg::Sync("team".into()),
+        value: None,
+    });
+    settings.update(Event::Reply {
+        tag: "sync".into(),
+        result: Ok(json!({"sensitive": ["dev.API_TOKEN"]})),
+    });
+    let cmds = settings.update(Event::Ui {
+        msg: Msg::SendSensitive(false),
+        value: None,
+    });
+    assert!(!names(&cmds).contains(&"sources.sync"));
+    assert!(!format!("{:?}", settings.view()).contains("dev.API_TOKEN"));
+}

@@ -900,7 +900,26 @@ impl Agent {
                 .variant("primary inset follow")
                 .key("agent-transcript"),
         );
-        if let Some(approval) = self.page.approval(&chat.id) {
+        if let Some(approval) = self
+            .page
+            .approval(&chat.id)
+            .filter(|approval| approval.passwords)
+        {
+            body.push(
+                ui::column(vec![
+                    ui::heading("Password values"),
+                    ui::text(approval.origin.clone()),
+                    ui::text(format!("{} · {}", approval.title, approval.url)),
+                    ui::text("Let the Agent read the values of password fields on this page once? The Agent sends what it reads to the model."),
+                    ui::row(vec![
+                        ui::button("Allow once", &Msg::ApprovePage).key("agent-approve-passwords"),
+                        ui::button("Deny", &Msg::DenyPage).key("agent-deny-passwords"),
+                    ]),
+                ])
+                .variant("warning")
+                .key("agent-page-passwords"),
+            );
+        } else if let Some(approval) = self.page.approval(&chat.id) {
             body.push(
                 ui::column(vec![
                     ui::heading("Page interaction permission"),

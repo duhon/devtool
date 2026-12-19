@@ -17,8 +17,10 @@ struct Peer {
     /// Tool calls of aborted turns, whose late results the CLI ignores.
     aborted: HashSet<String>,
     late_abort: HashSet<String>,
-    /// The team skill folders each session was created or resumed with.
+    /// The module skill folders each session was created or resumed with.
     skills: HashMap<String, Vec<String>>,
+    /// Sessions created or resumed with the `source_skill` tool.
+    source_skills: HashSet<String>,
 }
 fn frame(value: Value) -> Result<()> {
     let bytes = serde_json::to_vec(&value)?;
@@ -128,7 +130,9 @@ impl Peer {
             self.late_abort.remove(session);
         }
         let args = json!({"service":context["service"],"checkId":context["activeCheck"],"revision":context["revision"]});
-        if message.contains("agent skills") {
+        if message.contains("agent skills") && self.source_skills.contains(session) {
+            self.tool(session, "source_skill", json!({}), "source-skills", context)
+        } else if message.contains("agent skills") {
             let folders = self.skills.get(session).cloned().unwrap_or_default();
             let mut names = Vec::new();
             for folder in &folders {
@@ -516,8 +520,29 @@ Raw HTML: <img src="https://images.fixture.invalid/raw" onerror="globalThis.agen
                 let node: Value =
                     serde_json::from_str(result["data"].as_str().context("DOM data")?)?;
                 ensure!(
+                    node["properties"]["masked"] == true
+                        && !result.to_string().contains("password-secret"),
+                    "DOM inspection showed a password without asking: {result}"
+                );
+                self.tool(
+                    &session,
+                    "page_inspect",
+                    json!({"pageId":context["pageId"],"selector":"#password","mode":"node",
+                        "passwords":true}),
+                    "page-inspected-passwords",
+                    context,
+                )
+            }
+            "page-inspected-passwords" => {
+                ensure!(
+                    result.get("error").is_none(),
+                    "Allowed password inspection failed: {result}"
+                );
+                let node: Value =
+                    serde_json::from_str(result["data"].as_str().context("DOM data")?)?;
+                ensure!(
                     node["properties"]["value"] == "password-secret",
-                    "DOM value was hidden/redacted: {result}"
+                    "An allowed password inspection was still masked: {result}"
                 );
                 self.finish(&session, "DOM values ready")
             }
@@ -859,6 +884,44 @@ Raw HTML: <img src="https://images.fixture.invalid/raw" onerror="globalThis.agen
                     },
                 )
             }
+            "source-skills" => {
+                let names: Vec<String> = result["skills"]
+                    .as_array()
+                    .context("source_skill must list skills")?
+                    .iter()
+                    .filter_map(|skill| skill["name"].as_str().map(str::to_owned))
+                    .collect();
+                match names.first() {
+                    Some(first) => self.tool(
+                        &session,
+                        "source_skill",
+                        json!({"name":first}),
+                        &format!("source-skill-read:{}", names.join(", ")),
+                        context,
+                    ),
+                    None => self.finish(&session, "Source skills: none"),
+                }
+            }
+            next if next.starts_with("source-skill-read:") => {
+                let content = result["content"]
+                    .as_str()
+                    .context("source_skill must return SKILL.md")?;
+                ensure!(
+                    content.contains(&format!(
+                        "name: {}",
+                        result["name"].as_str().unwrap_or_default()
+                    )),
+                    "Unexpected source skill: {result}"
+                );
+                let names = next.trim_start_matches("source-skill-read:").to_owned();
+                self.finish(
+                    &session,
+                    &format!(
+                        "Source skills: {names}; read: {}",
+                        result["name"].as_str().unwrap_or_default()
+                    ),
+                )
+            }
             "guide-discovery" => {
                 ensure!(
                     result["topic"] == "discovery"
@@ -1105,8 +1168,21 @@ Raw HTML: <img src="https://images.fixture.invalid/raw" onerror="globalThis.agen
                 let tools = params["tools"]["definitions"]
                     .as_array()
                     .context("Missing custom tools")?;
+                let source = tools.iter().find(|tool| tool["name"] == "source_skill");
+                if let Some(source) = source {
+                    ensure!(
+                        source["description"]
+                            .as_str()
+                            .is_some_and(|text| text.contains("Skills when this chat started: ")),
+                        "source_skill must name the source skills"
+                    );
+                    self.source_skills.insert(session.into());
+                } else {
+                    self.source_skills.remove(session);
+                }
                 ensure!(
-                    tools.len() == 30 && tools.iter().all(|tool| tool["skipPermission"] == true)
+                    tools.len() == 30 + usize::from(source.is_some())
+                        && tools.iter().all(|tool| tool["skipPermission"] == true)
                 );
                 for name in [
                     "console_read_debug",

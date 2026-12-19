@@ -40,7 +40,9 @@ a disconnected controller keeps the overlay for 30 seconds.
 
 There is no arbitrary JavaScript, screenshot, cookie or browser-storage access,
 or browser-wide tab control. Fill supports text inputs and textareas only, never
-password, file or hidden fields. Cross-origin frames, closed shadow roots and
+password, file or hidden fields. DOM inspection masks password field values;
+with `passwords: true` it reads them only after the user allows it, each time.
+Cross-origin frames, closed shadow roots and
 canvas pixels are unavailable. Synthetic keys are not trusted native input:
 native default behavior and browser shortcuts are not guaranteed, and an action
 that needs trusted input is left to the user.

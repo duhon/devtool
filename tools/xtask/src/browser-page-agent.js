@@ -70,6 +70,9 @@
     await completed('Page snapshot ready');
     assert(pageReads === 1, 'Reading must access the inspected page without a permission prompt');
     await send('agent page inspect');
+    await wait(() => document.querySelector('[data-testid="agent-approve-passwords"]'), 'Password reading must ask the user');
+    assert(!document.querySelector('[data-testid="agent-approve-page"]'), 'Password reading asked for page actions');
+    await click(testid('agent-approve-passwords'));
     await completed('DOM values ready');
 
     await send('agent page deny');

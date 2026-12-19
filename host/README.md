@@ -25,6 +25,10 @@ directory; they are compiled into the companion, not read from the user's
 filesystem. Update these references when changing UI controls or service
 workflows, and keep each topic under the size checked by the agent tests: a
 larger tool reply reaches Copilot only as an unreadable file path.
+Installed modules' skills are Copilot skills. The applied sources' skills are not:
+Copilot cuts skills beyond its 15,000-character skill prompt budget, so
+`source_skill` lists them with their descriptions and reads one `SKILL.md`, in
+pages; its description names the skills of the chat.
 Chat history is
 managed by the SDK and resumed after companion restarts; application variables
 and Console documents remain owned by their existing services/browser.

@@ -123,8 +123,8 @@
     await agent();
     await newChat();
     const used = await ask('agent skills');
-    assert(/skills: .*team-shop-deploy/.test(used) && used.includes('sources/team/skills'),
-      `The next turn must hand the source's skill to Copilot: ${used}`);
+    assert(/Source skills: .*team-shop-deploy.*; read: team-shop-deploy/.test(used),
+      `The next chat must offer the source's skills through source_skill: ${used}`);
     assert(document.querySelector('[data-testid="console-agent-status-debug"]')?.textContent.includes('team-shop-deploy'),
       'The Agent status debug must list the skills Copilot used');
 

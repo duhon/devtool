@@ -85,6 +85,8 @@ pub struct Approval {
     pub origin: String,
     pub url: String,
     pub title: String,
+    /// The call reads password field values (`page_inspect` with `passwords`), not writes.
+    pub passwords: bool,
     page_id: Value,
 }
 
@@ -162,6 +164,8 @@ pub struct Page {
     pub per_action: bool,
     /// The turn whose next page action was just approved by itself.
     once: Option<String>,
+    /// The turn whose next `page_inspect` may read password values, approved by itself.
+    reveal: Option<String>,
     access: BTreeMap<String, String>,
     pending: Option<(Call, Approval)>,
     jobs: BTreeMap<String, Job>,
@@ -270,6 +274,13 @@ impl Page {
             return Vec::new();
         }
         let (call, approval) = self.pending.take().expect("pending");
+        if approval.passwords {
+            if !approve || guide_only {
+                return fail(&call, "The user did not allow reading password values.");
+            }
+            self.reveal = Some(call.turn.clone());
+            return self.request(call);
+        }
         if approve {
             if guide_only {
                 self.guided.insert(call.turn.clone());
@@ -545,8 +556,14 @@ impl Page {
                 "Page writing was denied for this Agent turn; reading remains available.",
             );
         }
+        let passwords = call.tool == "page_inspect" && call.arguments["passwords"] == true;
+        let revealed = passwords && self.reveal.take().as_ref() == Some(&call.turn);
         let approved_once = writes && self.once.take().as_ref() == Some(&call.turn);
-        if writes && !approved_once && (self.per_action || self.grant.as_ref() != Some(&identity)) {
+        let asks = (passwords && !revealed)
+            || (writes
+                && !approved_once
+                && (self.per_action || self.grant.as_ref() != Some(&identity)));
+        if asks {
             if self.pending.is_some() {
                 return fail(
                     &call,
@@ -561,6 +578,7 @@ impl Page {
                 origin: origin.clone(),
                 url: url.into(),
                 title: metadata["title"].as_str().unwrap_or("").into(),
+                passwords,
                 page_id: metadata["pageId"].clone(),
             };
             self.pending = Some((call, approval));

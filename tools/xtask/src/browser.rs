@@ -936,7 +936,7 @@ fn scenarios() -> Vec<Scenario> {
         scenario(
             "page-tools",
             Agent,
-            120,
+            180,
             "Inspected page tools: complete paginated reads, Unicode budget, shadow/frame controls, diagnostics (prints a receipt)",
             Kind::Script {
                 setup: Setup::InspectedPage,

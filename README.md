@@ -82,12 +82,14 @@ Panels save your Dictionary, templates, functions and hints into the **Local** s
 first row of Settings → Sources. **Sync** on a source's row merges it with Local
 file by file, both ways: a folder source gets the files written, a GitHub source
 a commit. A file only the source has is copied into Local; a change made on both
-sides opens in the **Diff** panel to resolve.
+sides opens in the **Diff** panel to resolve. Before a commit would publish new values
+of Dictionary variables with secret-like names (password, token, secret, API key…),
+Sync lists them and waits for **Send anyway** or **Cancel**.
 
 A skill gets the source's name as a prefix: `skills/wordpress/` of source
-*Team* becomes `team-wordpress`. The Agent sees only each skill's name and
-`description` and loads the skills that match the request, so the description
-should say what the skill covers and when to use it, for example:
+*Team* becomes `team-wordpress`. The Agent sees the names of the source skills,
+reads their descriptions on demand and loads the skills that match the request, so the
+name and description should say what the skill covers and when to use it, for example:
 
 ```text
 ---

@@ -10,10 +10,11 @@ use services_testkit::{DataDir, http::Server, native::Pipe};
 use std::time::Duration;
 
 async fn echo(method: axum::http::Method, headers: HeaderMap, body: String) -> Json {
-    let auth = headers
-        .get(header::AUTHORIZATION)
-        .map(|v| v.to_str().unwrap().to_owned());
-    axum::Json(json!({"method": method.as_str(), "auth": auth, "body": body}))
+    let get = |name: &str| headers.get(name).map(|v| v.to_str().unwrap().to_owned());
+    axum::Json(
+        json!({"method": method.as_str(), "auth": get("authorization"),
+        "key": get("x-api-key"), "trace": get("x-trace"), "body": body}),
+    )
 }
 type Json = axum::Json<Value>;
 
@@ -40,6 +41,10 @@ async fn server() -> Server {
                         .replace("127.0.0.1", "localhost");
                     Redirect::temporary(&format!("http://{host}/echo"))
                 }),
+            )
+            .route(
+                "/insecure",
+                any(|| async { Redirect::temporary("http://127.0.0.1:1/x") }),
             )
             .route(
                 "/refused",
@@ -91,7 +96,7 @@ async fn http_call_follows_redirects_itself_and_reports_each_hop() {
     let body: Value = serde_json::from_str(result["body"].as_str().unwrap()).unwrap();
     assert_eq!(
         body,
-        json!({"method": "GET", "auth": "Bearer x", "body": ""})
+        json!({"method": "GET", "auth": "Bearer x", "key": null, "trace": null, "body": ""})
     );
     assert_eq!(result["remote"]["address"], "127.0.0.1");
     assert!(
@@ -124,13 +129,13 @@ async fn http_failures_name_their_stage() {
     let (data, server) = (DataDir::new(), server().await);
     let runtime = data.runtime();
     let away = json!({"method": "GET", "url": format!("{}/away", server.url),
-        "headers": [["authorization", "secret"]], "text": true});
+        "headers": [["authorization", "secret"], ["X-Api-Key", "k"], ["X-Trace", "t"]], "text": true});
     let reply = runtime.dispatch(&call(0, "call", away)).await;
     let body: Value = serde_json::from_str(reply["result"]["body"].as_str().unwrap()).unwrap();
     assert_eq!(
-        body["auth"],
-        Value::Null,
-        "credentials do not follow a redirect to another origin"
+        (&body["auth"], &body["key"], &body["trace"]),
+        (&Value::Null, &Value::Null, &json!("t")),
+        "credentials do not follow a redirect to another origin; other headers do"
     );
 
     let refused = json!({"method": "GET", "url": format!("{}/refused", server.url)});

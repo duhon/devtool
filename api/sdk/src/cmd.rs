@@ -445,18 +445,30 @@ pub fn sources_open(tag: impl Into<String>, source: &str) -> Cmd {
 }
 
 /// Syncs the shared source `source` with Local: what changed on one side goes to the other;
-/// the reply lists `{applied, conflicts:[{file, left, right}], errors}`.
-pub fn sources_sync(tag: impl Into<String>, source: &str) -> Cmd {
-    Cmd::new(tag, "sources.sync", &json!({"source": source}))
+/// the reply lists `{applied, conflicts:[{file, left, right}], errors}`. Unless `confirmed`,
+/// a sync that would send new values of sensitive Dictionary variables to a GitHub source
+/// changes nothing and replies `{sensitive:["set.VAR"]}`.
+pub fn sources_sync(tag: impl Into<String>, source: &str, confirmed: bool) -> Cmd {
+    Cmd::new(
+        tag,
+        "sources.sync",
+        &json!({"source": source, "confirmed": confirmed}),
+    )
 }
 
 /// Saves the resolution `text` of a conflict in `file`: to Local, and to the source unless
-/// it changed meanwhile; the reply is `{written}`.
-pub fn sources_resolve(tag: impl Into<String>, source: &str, file: &str, text: &str) -> Cmd {
+/// it changed meanwhile; the reply is `{written}`, or `{sensitive}` as for [`sources_sync`].
+pub fn sources_resolve(
+    tag: impl Into<String>,
+    source: &str,
+    file: &str,
+    text: &str,
+    confirmed: bool,
+) -> Cmd {
     Cmd::new(
         tag,
         "sources.resolve",
-        &json!({"source": source, "file": file, "text": text}),
+        &json!({"source": source, "file": file, "text": text, "confirmed": confirmed}),
     )
 }
 

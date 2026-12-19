@@ -231,12 +231,12 @@ async fn kubernetes_k3s_module_writes_redacts_and_completes() {
         .await;
     assert!(
         secrets.contains("<redacted>") && !secrets.contains("hunter2"),
-        "{secrets}"
+        "a secret read was not redacted"
     );
     let listed = runner.ok(&ns, "get secrets", "", "Format: json", "").await;
     assert!(
         !listed.contains("aHVudGVyMg") && !listed.contains("hunter2"),
-        "{listed}"
+        "a secret list was not redacted"
     );
 
     let offered = runner.offered("#target\nk8s://").await;

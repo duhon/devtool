@@ -1768,6 +1768,34 @@ impl Entry {
     }
 }
 
+/// The Dictionary variables with sensitive names (`set.VAR`) that `pushed` gives a value the
+/// `source` version does not have: what writing `pushed` to the source would newly publish.
+fn sensitive_values(pushed: &str, source: &str) -> Vec<String> {
+    let sets = |text: &str| {
+        let value: Value = serde_json::from_str(text).unwrap_or_default();
+        value
+            .get(DICTIONARY_SETS)
+            .or_else(|| value.get("profiles"))
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default()
+    };
+    let (pushed, source) = (sets(pushed), sets(source));
+    let mut keys = Vec::new();
+    for (set, variables) in &pushed {
+        for (name, value) in variables.as_object().into_iter().flatten() {
+            let empty = value.is_null() || value.as_str() == Some("");
+            if !empty
+                && services_sdk::refs::sensitive(name)
+                && source.get(set).and_then(|variables| variables.get(name)) != Some(value)
+            {
+                keys.push(format!("{set}.{name}"));
+            }
+        }
+    }
+    keys
+}
+
 fn cache_path(data: &Path, slug: &str, file: &str) -> PathBuf {
     data.join(DIR).join(slug).join(file)
 }
@@ -2305,7 +2333,9 @@ impl Sources {
     /// Syncs the source `slug` with Local: what changed on one side only is applied to the
     /// other and cached; conflicts are returned for the user to resolve:
     /// `{applied:[{file, state}], conflicts:[{file, left, right}], errors:[text]}`.
-    pub async fn sync(&self, slug: &str) -> Result<Value> {
+    /// Unless `confirmed`, a sync that would send new values of sensitive Dictionary variables
+    /// to a GitHub source changes nothing and answers `{sensitive:["set.VAR"]}`.
+    pub async fn sync(&self, slug: &str, confirmed: bool) -> Result<Value> {
         let source = self.source(slug)?;
         let dir = self.data.join(DIR).join(slug);
         let fetched = fetch(&self.data, &source, |path, hash| {
@@ -2313,6 +2343,20 @@ impl Sources {
         })
         .await?;
         let (entries, mut errors) = entries(&self.data, slug, &fetched);
+        if !confirmed && matches!(source.location, Location::Github { .. }) {
+            let mut keys = Vec::new();
+            for entry in entries.iter().filter(|entry| entry.file == DICTIONARY) {
+                let pushed = match entry.plan() {
+                    Ok(Plan::Push) => entry.local.clone().unwrap_or_default(),
+                    Ok(Plan::Merge(text)) => text,
+                    _ => continue,
+                };
+                keys.extend(sensitive_values(&pushed, &entry.source));
+            }
+            if !keys.is_empty() {
+                return Ok(json!({"sensitive": keys}));
+            }
+        }
         let (mut applied, mut conflicts) = (Vec::new(), Vec::new());
         self.forget(slug);
         for entry in entries {
@@ -2403,9 +2447,28 @@ impl Sources {
 
     /// Saves the resolution `text` of a conflict in `file`: always to Local, and to the source
     /// unless it changed since [`Sources::sync`] read it (then the cache becomes the version
-    /// the resolution was made against): `{written}`.
-    pub async fn resolve(&self, slug: &str, file: &str, text: &str) -> Result<Value> {
+    /// the resolution was made against): `{written}`. Like [`Sources::sync`], unless
+    /// `confirmed` it answers `{sensitive}` instead of sending new sensitive values to GitHub.
+    pub async fn resolve(
+        &self,
+        slug: &str,
+        file: &str,
+        text: &str,
+        confirmed: bool,
+    ) -> Result<Value> {
         let source = self.source(slug)?;
+        if !confirmed && file == DICTIONARY && matches!(source.location, Location::Github { .. }) {
+            let held = {
+                let pending = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+                pending
+                    .get(&(slug.to_owned(), file.to_owned()))
+                    .map(|held| String::from_utf8_lossy(&held.bytes).into_owned())
+            };
+            let keys = sensitive_values(text, held.as_deref().unwrap_or_default());
+            if !keys.is_empty() {
+                return Ok(json!({"sensitive": keys}));
+            }
+        }
         write(&self.data, file, text)?;
         let pending = self.take(slug, file).ok_or_else(|| {
             Error::new("The comparison is gone: Local was saved, check the source again")
@@ -2736,7 +2799,10 @@ pub async fn dispatch(
         }
         "sync" => {
             sources
-                .sync(message["source"].as_str().unwrap_or_default())
+                .sync(
+                    message["source"].as_str().unwrap_or_default(),
+                    message["confirmed"] == true,
+                )
                 .await
         }
         "resolve" => {
@@ -2745,6 +2811,7 @@ pub async fn dispatch(
                     message["source"].as_str().unwrap_or_default(),
                     message["file"].as_str().unwrap_or_default(),
                     message["text"].as_str().unwrap_or_default(),
+                    message["confirmed"] == true,
                 )
                 .await
         }
@@ -2755,6 +2822,18 @@ pub async fn dispatch(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_push_names_the_secret_values_it_would_publish() {
+        let source = r#"{"sets":{"dev":{"API_TOKEN":"old","HOST":"a"}}}"#;
+        let same = r#"{"sets":{"dev":{"API_TOKEN":"old","HOST":"b","DB_PASSWORD":""}}}"#;
+        assert!(sensitive_values(same, source).is_empty());
+        let new = r#"{"profiles":{"dev":{"API_TOKEN":"new"},"prod":{"DB_PASSWORD":"p"}}}"#;
+        assert_eq!(
+            sensitive_values(new, source),
+            ["dev.API_TOKEN", "prod.DB_PASSWORD"]
+        );
+    }
 
     fn release_metadata(version: &str, sha256: &str) -> Release {
         let base = format!("https://github.com/duhon/devtool/releases/download/devtool-v{version}");
@@ -3284,7 +3363,7 @@ mod tests {
         sources
             .save(&json!({"sources": [folder_source("Team", team.path())]}))
             .unwrap();
-        let result = sources.sync("team").await.unwrap();
+        let result = sources.sync("team", false).await.unwrap();
         assert_eq!(result["conflicts"], json!([]), "{result}");
         (data, team, sources)
     }
@@ -3345,7 +3424,7 @@ mod tests {
         );
         super::write(data.path(), "hints/rest.md", "mine\n").unwrap();
         assert_eq!(state_of(&sources).await["state"], "same");
-        sources.sync("team").await.unwrap();
+        sources.sync("team", false).await.unwrap();
         assert!(!team.path().join("hints/rest.md").exists());
         assert!(!team.path().join(TEMPLATES).exists());
     }
@@ -3365,7 +3444,7 @@ mod tests {
         let (data, team, sources) = synced().await;
         super::write(data.path(), DICTIONARY, &dictionary("a", "2")).unwrap();
         assert_eq!(state_of(&sources).await["state"], "local");
-        let result = sources.sync("team").await.unwrap();
+        let result = sources.sync("team", false).await.unwrap();
         assert_eq!(result["applied"][0]["state"], "local");
         assert_eq!(
             fs::read_to_string(team.path().join(DICTIONARY)).unwrap(),
@@ -3373,7 +3452,7 @@ mod tests {
         );
         write(team.path(), DICTIONARY, &dictionary("b", "2"));
         assert_eq!(state_of(&sources).await["state"], "source");
-        sources.sync("team").await.unwrap();
+        sources.sync("team", false).await.unwrap();
         assert_eq!(local(&data, DICTIONARY), dictionary("b", "2"));
         assert_eq!(state_of(&sources).await["state"], "same");
     }
@@ -3384,7 +3463,7 @@ mod tests {
         super::write(data.path(), DICTIONARY, &dictionary("a", "2")).unwrap();
         write(team.path(), DICTIONARY, &dictionary("b", "1"));
         assert_eq!(state_of(&sources).await["state"], "both");
-        let result = sources.sync("team").await.unwrap();
+        let result = sources.sync("team", false).await.unwrap();
         assert_eq!(result["conflicts"], json!([]), "{result}");
         let merged = local(&data, DICTIONARY);
         assert!(merged.contains(r#""HOST": "b""#) && merged.contains(r#""PORT": "2""#));
@@ -3401,7 +3480,7 @@ mod tests {
         super::write(data.path(), DICTIONARY, &dictionary("l", "1")).unwrap();
         write(team.path(), DICTIONARY, &dictionary("s", "1"));
         assert_eq!(state_of(&sources).await["state"], "conflict");
-        let result = sources.sync("team").await.unwrap();
+        let result = sources.sync("team", false).await.unwrap();
         let conflict = &result["conflicts"][0];
         assert_eq!(conflict["file"], DICTIONARY);
         assert!(
@@ -3420,7 +3499,7 @@ mod tests {
         assert_eq!(local(&data, DICTIONARY), dictionary("l", "1"));
         let resolved = dictionary("m", "1");
         let reply = sources
-            .resolve("team", DICTIONARY, &resolved)
+            .resolve("team", DICTIONARY, &resolved, false)
             .await
             .unwrap();
         assert_eq!(reply["written"], true);
@@ -3437,11 +3516,11 @@ mod tests {
         let (data, team, sources) = synced().await;
         super::write(data.path(), DICTIONARY, &dictionary("l", "1")).unwrap();
         write(team.path(), DICTIONARY, &dictionary("s", "1"));
-        sources.sync("team").await.unwrap();
+        sources.sync("team", false).await.unwrap();
         write(team.path(), DICTIONARY, &dictionary("t", "1"));
         let resolved = dictionary("m", "1");
         let reply = sources
-            .resolve("team", DICTIONARY, &resolved)
+            .resolve("team", DICTIONARY, &resolved, false)
             .await
             .unwrap();
         assert_eq!(reply["written"], false);
@@ -3467,12 +3546,12 @@ mod tests {
         sources
             .save(&json!({"sources": [folder_source("Team", team.path())]}))
             .unwrap();
-        let result = sources.sync("team").await.unwrap();
+        let result = sources.sync("team", false).await.unwrap();
         assert_eq!(result["conflicts"].as_array().unwrap().len(), 1);
         assert_eq!(local(&data, "hints/rest.md"), "shared\n");
         assert!(
             sources
-                .resolve("team", "skills/x/SKILL.md", "x")
+                .resolve("team", "skills/x/SKILL.md", "x", false)
                 .await
                 .is_err()
         );

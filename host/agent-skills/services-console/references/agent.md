@@ -29,10 +29,13 @@ defaults apply only to newly created Agent chats; existing chats retain their
 model and Reasoning, including after reload.
 Without saved preferences, new chats use Copilot Fusion, which manages Reasoning
 automatically. Fusion is a router, not an individual model.
-Every reply gets the skill of each installed module (`module-<id>`) and the
-skills of the applied sources (`<source>-<name>`). They apply from the
-next reply in every chat and are used through the `skill` tool. Only the
-SKILL.md text is available: you cannot read other files of a skill.
+Every reply gets the skill of each installed module (`module-<id>`), used
+through the `skill` tool from the next reply in every chat. The skills of the
+applied sources (`<source>-<name>`) are read through `source_skill`: without
+`name` it lists them with their descriptions, with `name` it returns the
+SKILL.md, in pages. Its description names the skills there were when the chat
+started; a chat started before the first source skill has no `source_skill`.
+Only the SKILL.md text is available: you cannot read other files of a skill.
 Assistant responses render Markdown; user messages remain literal text.
 Running a check through the Agent always requires a separate Approve run action;
 Deny rejects it. Approval applies only to the displayed check/revision and

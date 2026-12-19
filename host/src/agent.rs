@@ -74,10 +74,12 @@ an action without checking its actual result. Snapshots are frozen and paginated
 pageId and BOTH next offsets (use totalTextChars/totalElements for a completed stream) until both are null. \
 There is no total page-text/control cutoff. Use page_search to find content anywhere, page_read for a \
 specific block, page_options for all select choices and page_context for selected/last-pointed elements. \
-Use page_inspect for actual DOM structure, attributes and live field values, including hidden/password fields. \
+Use page_inspect for actual DOM structure, attributes and live field values, including hidden fields. \
+Password field values are masked (masked: true); pass passwords: true only when the user's task needs them: \
+the user is asked each time. \
 Tree mode returns paginated nodes with value previews; mode node returns complete node JSON in data chunks. \
 Continue with snapshotId and nextOffset until null, concatenate node data chunks, and read a fresh inspection \
-after changes. DOM inspection does not filter field values. \
+after changes. DOM inspection does not filter other field values. \
 Pointer data starts with the first page access and may be stale; report its age. page_network excludes headers, \
 bodies and URL queries. page_errors records only new errors since first access, never past Console history. \
 Use page_wait for asynchronous state changes. DOM actions and synthetic keys are not trusted native input; \
@@ -115,8 +117,12 @@ struct Bridge {
     pending: Arc<Mutex<HashMap<String, oneshot::Sender<Value>>>>,
     cancel: CancellationToken,
     redactor: Redactor,
-    /// Set once page, web or MCP content entered this turn; risky actions then always ask.
+    /// Set once untrusted content (page, web, MCP, service output, source skills) entered
+    /// the chat; risky actions then always ask. The chat history keeps that content, so the
+    /// flag lasts for the rest of the chat.
     tainted: Arc<AtomicBool>,
+    /// The Agent folder, whose parent holds the applied sources' skills.
+    root: PathBuf,
 }
 struct WorkspaceTool {
     bridge: Arc<Mutex<Option<Bridge>>>,
@@ -156,7 +162,20 @@ impl Bridge {
         if tool == "console_skill" {
             return application_knowledge(&arguments);
         }
-        if tool.starts_with("page_") && tool != "page_guide_clear" {
+        if tool == "source_skill" {
+            self.tainted.store(true, Ordering::SeqCst);
+            let value = skills::source_skill(&self.root, &arguments)?;
+            if value["offset"] == 0 && value.get("content").is_some() {
+                // The panel shows source skills as used, as it does the Copilot skills.
+                let _ = self
+                    .events
+                    .send(json!({"type":"copilot","event":"skill.invoked",
+                        "data":{"name":value["name"],"source":value["source"]}}))
+                    .await;
+            }
+            return Ok(self.redactor.value(value));
+        }
+        if untrusted_tool(tool) {
             self.tainted.store(true, Ordering::SeqCst);
         }
         let (tx, rx) = oneshot::channel();
@@ -440,13 +459,15 @@ impl Agent {
                 "Reconnect the native host before continuing this Agent session",
             ));
         }
+        let untrusted = self.root.join("sessions").join(session_id).join(UNTRUSTED);
         let bridge = Bridge {
             workspace: workspace.into(),
             events: events.clone(),
             pending: Arc::default(),
             cancel: cancel.child_token(),
             redactor: Redactor::new(sensitive_values),
-            tainted: Arc::default(),
+            tainted: Arc::new(AtomicBool::new(untrusted.exists())),
+            root: self.root.clone(),
         };
         *entry.bridge.lock().await = Some(bridge.clone());
         let mut _lease = None;
@@ -520,7 +541,8 @@ impl Agent {
                 })?;
                 _lease = Some(lease);
                 if entry.session.is_none() {
-                    let tools = workspace_tools(entry.bridge.clone());
+                    let tools =
+                        workspace_tools(entry.bridge.clone(), &skills::source_names(&self.root));
                     let mut allowed = ToolSet::new().add_custom("*").map_err(sdk_error)?;
                     if !skill_directories.is_empty() {
                         allowed = allowed.add_builtin("skill").map_err(sdk_error)?;
@@ -721,6 +743,15 @@ impl Agent {
         };
         bridge.cancel.cancel();
         *entry.bridge.lock().await = None;
+        if bridge.tainted.load(Ordering::SeqCst)
+            && !untrusted.exists()
+            && let Err(error) = std::fs::write(&untrusted, b"")
+            && let Ok(value) = result.as_mut()
+        {
+            value["warning"] = json!(format!(
+                "Cannot remember that this chat read untrusted content: {error}"
+            ));
+        }
         if (result.as_ref().is_err() || result.as_ref().is_ok_and(|v| v["stopped"] == true))
             && let Some(session) = entry.session.as_ref()
         {
@@ -835,7 +866,20 @@ fn knowledge_topics() -> String {
         .join(", ")
 }
 
-fn workspace_tools(bridge: Arc<Mutex<Option<Bridge>>>) -> Vec<Tool> {
+/// The marker file of a chat that has read untrusted content.
+const UNTRUSTED: &str = "untrusted";
+
+/// Tools whose replies carry content others control: the inspected page and what services
+/// return (responses, errors, schemas).
+fn untrusted_tool(tool: &str) -> bool {
+    (tool.starts_with("page_") && tool != "page_guide_clear")
+        || matches!(
+            tool,
+            "console_read_response" | "console_read_debug" | "console_schema" | "console_discover"
+        )
+}
+
+fn workspace_tools(bridge: Arc<Mutex<Option<Bridge>>>, source_skills: &[String]) -> Vec<Tool> {
     let handler = Arc::new(WorkspaceTool { bridge });
     let mut tools: Vec<_> = [
         ("console_skill", "Read authoritative application knowledge. Read the relevant topic before explaining UI, the Agent panel, page tools, discovery, service syntax or variables. Optional topic:"),
@@ -878,10 +922,28 @@ fn workspace_tools(bridge: Arc<Mutex<Option<Bridge>>>) -> Vec<Tool> {
         })
         .with_skip_permission(true)
         .with_handler(handler.clone())).collect();
+    if !source_skills.is_empty() {
+        tools.push(
+            Tool::new("source_skill")
+                .with_description(format!(
+                    "Skills from the user's sources: their own runbooks and know-how about their services and infrastructure. \
+When a request may be covered by one, read it before answering or acting. Without name: a page of the skills with \
+their descriptions; with name: a page of that skill's SKILL.md. Continue with offset = nextOffset until null. \
+Skills when this chat started: {}.",
+                    source_skills.join(", ")
+                ))
+                .with_parameters(json!({"type":"object","properties":{
+                    "name":{"type":"string"},
+                    "offset":{"type":"integer","minimum":0}
+                },"additionalProperties":false}))
+                .with_skip_permission(true)
+                .with_handler(handler.clone()),
+        );
+    }
     for (name, description, required) in [
         (
             "page_inspect",
-            "Inspect actual DOM without a read-approval prompt or field-value filtering, including hidden/password inputs, open shadow DOM and same-origin frames. Default mode tree returns frozen paginated nodes, parent/relation links, current value previews and control state. Mode node returns complete attributes/properties/text as JSON in data chunks: concatenate all chunks before parsing. Use returned snapshotId and nextOffset until null; tree offsets count nodes, node offsets count UTF-16 units. Fresh calls see current DOM. No total node/value cutoff; no cookie/storage APIs, arbitrary JS, closed shadow roots or cross-origin frame DOM.",
+            "Inspect actual DOM without a read-approval prompt, including hidden inputs, open shadow DOM and same-origin frames. Password field values are masked unless passwords is true, which asks the user each time. Default mode tree returns frozen paginated nodes, parent/relation links, current value previews and control state. Mode node returns complete attributes/properties/text as JSON in data chunks: concatenate all chunks before parsing. Use returned snapshotId and nextOffset until null; tree offsets count nodes, node offsets count UTF-16 units. Fresh calls see current DOM. No total node/value cutoff; no cookie/storage APIs, arbitrary JS, closed shadow roots or cross-origin frame DOM.",
             vec!["pageId"],
         ),
         (
@@ -980,6 +1042,8 @@ fn workspace_tools(bridge: Arc<Mutex<Option<Bridge>>>) -> Vec<Tool> {
                 "page_inspect" => {
                     properties["mode"] = json!({"type":"string","enum":["tree","node"]});
                     properties["snapshotId"] = json!({"type":"string","maxLength":100});
+                    properties["passwords"] = json!({"type":"boolean",
+                        "description":"Read password field values instead of masking them; the user is asked each time."});
                 }
                 "page_snapshot" | "page_read" | "page_search" => {
                     properties["snapshotId"] = json!({"type":"string","maxLength":100});
@@ -1565,6 +1629,7 @@ mod tests {
             cancel: CancellationToken::new(),
             redactor: Redactor::new(vec!["private-value".into()]),
             tainted: Arc::default(),
+            root: PathBuf::new(),
         };
         let call = bridge.call("call-one", "console_read_check", json!({"service":"mysql"}));
         let ui = async {
@@ -1722,7 +1787,7 @@ mod tests {
                         .with_tools(|tools| {
                             tools
                                 .with_available_tools(["custom:*"])
-                                .with_definitions(workspace_tools(Arc::default()))
+                                .with_definitions(workspace_tools(Arc::default(), &[]))
                         })
                         .with_system_message(
                             SystemMessageConfig::new().with_content(session_instructions()),
@@ -1739,7 +1804,7 @@ mod tests {
                         .with_tools(|tools| {
                             tools
                                 .with_available_tools(["custom:*"])
-                                .with_definitions(workspace_tools(Arc::default()))
+                                .with_definitions(workspace_tools(Arc::default(), &[]))
                         })
                         .with_system_message(
                             SystemMessageConfig::new().with_content(session_instructions()),
@@ -1759,7 +1824,7 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "starts the installed Copilot CLI; lists session skills without prompts"]
-    async fn installed_copilot_loads_module_and_source_skills() {
+    async fn installed_copilot_loads_module_skills_but_not_source_skills() {
         let root = tempfile::tempdir().unwrap();
         let module = root.path().join("modules/rest/skills/module-rest");
         std::fs::create_dir_all(&module).unwrap();
@@ -1782,7 +1847,7 @@ mod tests {
         sources.apply("team").await.unwrap();
         let agent = Agent::new(root.path().join(".agent"));
         let directories = skills::directories(&agent.root);
-        assert_eq!(directories.len(), 2);
+        assert_eq!(directories.len(), 1);
         let result = async {
             let client = agent.client().await?;
             let session = client
@@ -1799,7 +1864,7 @@ mod tests {
                                         .map(|tools| tools.to_vec())
                                         .unwrap_or_default(),
                                 )
-                                .with_definitions(workspace_tools(Arc::default()))
+                                .with_definitions(workspace_tools(Arc::default(), &[]))
                         })
                         .with_skills(|skills| {
                             skills.with_enabled(true).with_directories(directories)
@@ -1821,8 +1886,8 @@ mod tests {
         names.sort();
         assert_eq!(
             names,
-            ["module-rest", "team-shop-deploy"],
-            "only modules and sources supply skills"
+            ["module-rest"],
+            "only modules supply Copilot skills; source_skill serves the sources' ones"
         );
         assert!(skills.iter().all(|skill| skill.enabled));
     }

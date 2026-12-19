@@ -1,5 +1,11 @@
 # Agent panel release notes
 
+## 4.3.0
+
+- DOM inspection masks password field values; the Agent reads them only after you allow it
+  ("Allow once"), each time.
+- A source skill the Agent reads shows as "Skill: …" in the chat.
+
 ## 4.2.1
 
 - Chats of a session another window just made stay open (an empty "Chat 1" no longer

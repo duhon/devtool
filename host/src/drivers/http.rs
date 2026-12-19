@@ -24,6 +24,34 @@ const PRIVATE: [header::HeaderName; 3] = [
     header::PROXY_AUTHORIZATION,
 ];
 
+/// Checks a redirect from `from` to `to`: it never leaves HTTPS, and credentials stay with
+/// their origin.
+fn redirect(from: &Url, to: &Url, headers: &mut header::HeaderMap) -> Result<(), Failure> {
+    if from.scheme() == "https" && to.scheme() != "https" {
+        return Err(Failure::new(
+            Stage::Send,
+            format!("Refused a redirect from HTTPS to {to}: it would leave TLS"),
+        ));
+    }
+    if to.origin() != from.origin() {
+        let private: Vec<_> = headers
+            .keys()
+            .filter(|name| PRIVATE.contains(name) || credential(name.as_str()))
+            .cloned()
+            .collect();
+        for name in private {
+            headers.remove(name);
+        }
+    }
+    Ok(())
+}
+
+/// A header that carries a credential by its name (`X-Api-Key`, `X-Auth-Token`, …): it does
+/// not follow a redirect to another origin.
+fn credential(name: &str) -> bool {
+    services_sdk::refs::sensitive(name) || name.to_ascii_lowercase().contains("auth")
+}
+
 /// Clients by connect timeout: reqwest sets it per client, not per request.
 #[derive(Clone)]
 pub struct Http {
@@ -181,11 +209,7 @@ impl Http {
                 headers.remove(header::CONTENT_TYPE);
                 headers.remove(header::CONTENT_LENGTH);
             }
-            if next.origin() != url.origin() {
-                for name in &PRIVATE {
-                    headers.remove(name);
-                }
-            }
+            redirect(&url, &next, &mut headers)?;
             url = next;
         }
     }
@@ -274,7 +298,24 @@ fn failure(error: &reqwest::Error) -> Failure {
 
 #[cfg(test)]
 mod tests {
-    use super::complete_text;
+    use super::{Url, complete_text, header, redirect};
+
+    #[test]
+    fn redirects_never_leave_https() {
+        let url = |text: &str| Url::parse(text).unwrap();
+        let mut headers = header::HeaderMap::new();
+        let from = url("https://a.example/x");
+        assert!(redirect(&from, &url("http://a.example/y"), &mut headers).is_err());
+        assert!(redirect(&from, &url("https://b.example/y"), &mut headers).is_ok());
+        assert!(
+            redirect(
+                &url("http://a.example/"),
+                &url("http://b.example/"),
+                &mut headers
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn text_waits_for_a_split_character() {

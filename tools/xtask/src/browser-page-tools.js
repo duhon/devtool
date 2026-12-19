@@ -224,10 +224,19 @@
       const tree = await ok('page_inspect', {selector:'#page-tools-dom'});
       const items = tree.items;
       assert(items.find(node => node.selector === '#dom-value')?.value === '2.4-develop'
-        && items.find(node => node.selector === '#dom-password')?.value === 'password-secret'
+        && items.find(node => node.selector === '#dom-password')?.value === '*'.repeat(15)
+        && items.find(node => node.selector === '#dom-password')?.masked === true
         && items.find(node => node.selector === '#dom-hidden')?.value === 'hidden-secret'
         && items.find(node => node.selector === '#dom-hidden')?.visible === false,
-        'DOM inspection filtered live, password or hidden field values');
+        'DOM inspection filtered live or hidden field values, or showed a password');
+      assert(!JSON.stringify(items).includes('password-secret'), 'DOM inspection showed a password by default');
+      assert(!(await ok('page_inspect', {selector:'#dom-password',mode:'node'})).data.includes('password-secret'),
+        'DOM node details showed a password by default');
+      assert((await ok('page_inspect', {selector:'#page-tools-dom',passwords:true})).items
+        .find(node => node.selector === '#dom-password')?.value === 'password-secret',
+        'An allowed password inspection was still masked');
+      assert((await run('page_inspect', {snapshotId:tree.snapshotId,passwords:true})).error,
+        'A masked DOM snapshot was continued with passwords');
       assert(items.find(node => node.selector === '#dom-select')?.selectedIndex === 1
         && items.find(node => node.selector === '#dom-checked')?.checked === true
         && items.find(node => node.value === 'shadow-field-value')?.relation === 'shadow',

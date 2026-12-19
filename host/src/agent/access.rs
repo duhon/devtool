@@ -83,6 +83,17 @@ pub fn url_carries_data(url: &str) -> bool {
     authority.contains('@') || url.contains('?') || url.contains('#')
 }
 
+/// The lowercase host (with port) of a URL.
+fn url_host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    authority
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
 fn confirm(option: Confirm, tainted: bool) -> bool {
     option == Confirm::Ask || tainted
 }
@@ -102,6 +113,18 @@ pub fn decide(cx: &Context, request: &Value) -> Verdict {
                 return deny("Web access is off at this access level");
             }
             let url = text("url");
+            // Once the chat holds untrusted content, any URL may carry data out in its
+            // path or host name: each new host is asked once.
+            if cx.tainted && !url_carries_data(url) {
+                let key = format!("host:{}", url_host(url));
+                if cx.grants.keys.contains(&key) {
+                    return Verdict::Allow;
+                }
+                return Verdict::Ask {
+                    remember: Remember::Key(key),
+                    prompt: json!({"kind":"url","title":"Open a website after reading untrusted content","detail":url}),
+                };
+            }
             if url_carries_data(url) && confirm(access.web_data, cx.tainted) {
                 let key = format!("url:{url}");
                 if cx.grants.keys.contains(&key) {
@@ -274,7 +297,7 @@ impl PermissionHandler for Policy {
                 true
             }
         };
-        // Web and MCP output is untrusted: from here on risky actions need a confirmation in this turn.
+        // Web and MCP output is untrusted: from here on risky actions need a confirmation in this chat.
         if allowed && matches!(kind, "url" | "mcp") {
             bridge.tainted.store(true, Ordering::SeqCst);
         }
@@ -339,6 +362,35 @@ mod tests {
         assert!(matches!(run(&open, true, url), Verdict::Ask { .. }));
         assert!(url_carries_data("https://user:pw@example.com/"));
         assert!(!url_carries_data("https://example.com/a/b"));
+    }
+
+    #[test]
+    fn after_untrusted_content_every_new_host_is_asked_once() {
+        let access = at(1);
+        let path = json!({"kind":"url","url":"https://Example.com/c2VjcmV0"});
+        assert_eq!(run(&access, false, path.clone()), Verdict::Allow);
+        let Verdict::Ask {
+            remember: Remember::Key(key),
+            ..
+        } = run(&access, true, path.clone())
+        else {
+            panic!("expected a question")
+        };
+        assert_eq!(key, "host:example.com");
+        let subdomain = json!({"kind":"url","url":"https://c2VjcmV0.example.com/"});
+        assert!(matches!(run(&access, true, subdomain), Verdict::Ask { .. }));
+        let mut grants = Grants::default();
+        grants.keys.insert(key);
+        let cx = Context {
+            access: &access,
+            tainted: true,
+            grants: &grants,
+            protected: &[],
+            readable: &[],
+            open: &[],
+        };
+        let other_path = json!({"kind":"url","url":"https://example.com/other"});
+        assert_eq!(decide(&cx, &other_path), Verdict::Allow);
     }
 
     #[test]

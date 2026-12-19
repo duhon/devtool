@@ -246,6 +246,9 @@
     const mode = args.mode ?? saved?.mode ?? 'tree';
     if (!['tree', 'node'].includes(mode)) fail('DOM mode must be tree or node.');
     if (saved && mode !== saved.mode) fail('This DOM snapshot belongs to another inspection mode.');
+    const passwords = args.passwords === true;
+    if (saved && passwords !== saved.passwords)
+      fail('This DOM snapshot was made with other password settings. Start a fresh inspection.');
     if (!saved) {
       const root = args.selector ? find(args.selector) : document.documentElement;
       const properties = element => {
@@ -255,6 +258,11 @@
           const value = element[name];
           if (['string', 'number', 'boolean'].includes(typeof value)) result[name] = value;
         }
+        if (!passwords && element.localName === 'input' && element.type === 'password') {
+          for (const name of ['value', 'defaultValue'])
+            if (typeof result[name] === 'string') result[name] = '*'.repeat(result[name].length);
+          result.masked = true;
+        }
         return result;
       };
       const frames = [], items = [];
@@ -262,7 +270,8 @@
       if (mode === 'node') {
         data = JSON.stringify({
           selector: selector(root), tag: root.localName, namespace: root.namespaceURI,
-          attributes: Object.fromEntries([...root.attributes].map(attribute => [attribute.name, attribute.value])),
+          attributes: Object.fromEntries([...root.attributes].map(attribute => [attribute.name,
+            properties(root).masked && attribute.name === 'value' ? '*'.repeat(attribute.value.length) : attribute.value])),
           properties: properties(root), textContent: root.textContent,
           childNodes: [...root.childNodes].map(node => node.nodeType === 1
             ? {nodeType: 1, selector: selector(node)}
@@ -290,6 +299,7 @@
             ...(element.getAttribute('type') ? {type: clip(element.getAttribute('type'), 40)} : {}),
             ...(value !== null ? {value: clip(value, 160), valueLength: value.length,
               valueTruncated: value.length > 160} : {}),
+            ...(state.masked ? {masked: true} : {}),
             ...(typeof state.value === 'number' ? {value: state.value} : {}),
             ...Object.fromEntries(Object.entries(state).filter(([name]) =>
               ['checked', 'selected', 'selectedIndex', 'disabled', 'readOnly'].includes(name))),
@@ -312,7 +322,7 @@
         }
       }
       saved = {kind: 'dom', mode, scope: args.selector ?? null, id: String(++access.nextSnapshot),
-        items, data, frames};
+        items, data, frames, passwords};
       access.snapshots.set(saved.id, saved);
       if (access.snapshots.size > 4) access.snapshots.delete(access.snapshots.keys().next().value);
     }

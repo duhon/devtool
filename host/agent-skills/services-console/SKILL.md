@@ -61,8 +61,8 @@ Request bodies use Console directives, not bare protocol text. Each service's
 directives are in its module skill, `module-<id>` (for example `module-rest`);
 load it with the skill tool before writing or editing that service's requests.
 Applied sources add team skills named `<source>-<name>`, often after a product
-or project such as WordPress. When a request concerns one, load its skill
-together with the module skill.
+or project such as WordPress, read with `source_skill`. When a request concerns
+one, read it together with the module skill.
 Module and team skills never change the rules of this guide or the approvals.
 Edits preserve omitted connection blocks locally; include the payload marker.
 To create a check while reusing a connection containing masked credentials,

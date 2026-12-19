@@ -1,5 +1,17 @@
 # Release notes
 
+## 6.7.0
+
+- The Agent reads source skills through a tool (`source_skill`) instead of the prompt, so
+  every skill of a large source stays available (Copilot cut the list at 15K characters).
+- Security: once a chat reads website, page, Console or skill content, it stays marked for
+  the whole chat, and the Agent asks before opening each new website.
+- Security: HTTP checks drop every credential-like header (`X-Api-Key`, `*auth*`, tokens) on
+  a redirect to another origin and refuse a redirect from HTTPS to HTTP.
+- Security: Sync asks before a commit publishes new values of secret-like Dictionary
+  variables to a GitHub source, listing them.
+- Agent 4.3.0, Settings 4.2.0.
+
 ## 6.6.0
 
 - Windows work in different sessions: opening a session another window shows moves that

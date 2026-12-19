@@ -73,6 +73,8 @@ pub enum Msg {
     Apply(String),
     /// Syncs a shared source with Local, opening Diff for each conflict.
     Sync(String),
+    /// Sends the sensitive Dictionary values the sync asked about (`true`) or does not.
+    SendSensitive(bool),
     Model,
     Reasoning,
     /// The Agent access level chosen on the slider.
@@ -216,6 +218,22 @@ struct Resolving {
     file: String,
     /// A source changed while its conflict was resolved.
     stale: Vec<String>,
+    /// The resolution of `file` sent last, to send again once confirmed.
+    text: String,
+    /// The sensitive Dictionary variables (`set.VAR`) the sync or the resolution (`true`)
+    /// would send to GitHub, waiting for the user to confirm.
+    sensitive: Option<(Vec<String>, bool)>,
+}
+
+/// The sensitive variables a sync reply asks to confirm (`{sensitive:[…]}`).
+fn sensitive(value: &Value) -> Option<Vec<String>> {
+    let keys: Vec<String> = value["sensitive"]
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::to_owned)
+        .collect();
+    (!keys.is_empty()).then_some(keys)
 }
 
 fn text(value: &Value, key: &str) -> String {
@@ -759,6 +777,9 @@ impl Settings {
                 return vec![self.report(SOURCES, text, indicator)];
             }
         };
+        if let Some(keys) = sensitive(&value) {
+            return self.ask_sensitive(keys, false);
+        }
         let conflicts = value["conflicts"].as_array().cloned().unwrap_or_default();
         let errors: Vec<&str> = value["errors"]
             .as_array()
@@ -807,12 +828,12 @@ impl Settings {
         };
         match result {
             Ok(value) => {
-                let command = cmd::sources_resolve(
-                    RESOLVE,
-                    &resolving.slug,
-                    &resolving.file,
-                    value["text"].as_str().unwrap_or_default(),
-                );
+                let text = value["text"].as_str().unwrap_or_default().to_owned();
+                let command =
+                    cmd::sources_resolve(RESOLVE, &resolving.slug, &resolving.file, &text, false);
+                if let Some(resolving) = &mut self.resolving {
+                    resolving.text = text;
+                }
                 self.busy = Some(("Sync source".into(), None));
                 vec![command]
             }
@@ -836,6 +857,10 @@ impl Settings {
             return Vec::new();
         };
         match result {
+            Ok(value) if sensitive(&value).is_some() => {
+                let keys = sensitive(&value).unwrap_or_default();
+                return self.ask_sensitive(keys, true);
+            }
             Ok(value) => {
                 if value["written"] == false {
                     resolving.stale.push(format!(
@@ -851,6 +876,19 @@ impl Settings {
         } else {
             self.next_conflict()
         }
+    }
+
+    /// The sync would send new values of sensitive Dictionary variables: the user decides.
+    fn ask_sensitive(&mut self, keys: Vec<String>, resolution: bool) -> Vec<Cmd> {
+        let Some(resolving) = &mut self.resolving else {
+            return Vec::new();
+        };
+        resolving.sensitive = Some((keys, resolution));
+        vec![self.report(
+            SOURCES,
+            "Sync source · Confirm sending secrets".into(),
+            "warning",
+        )]
     }
 
     fn sync_done(&mut self) -> Vec<Cmd> {
@@ -1391,12 +1429,52 @@ impl Settings {
                     queue: Vec::new(),
                     file: String::new(),
                     stale: Vec::new(),
+                    text: String::new(),
+                    sensitive: None,
                 });
                 self.busy = Some(("Sync source".into(), None));
                 vec![
-                    cmd::sources_sync(SYNC, &slug),
+                    cmd::sources_sync(SYNC, &slug, false),
                     self.running(SOURCES, "Sync source"),
                 ]
+            }
+            Msg::SendSensitive(send) => {
+                let Some(resolving) = &mut self.resolving else {
+                    return Vec::new();
+                };
+                let Some((_, resolution)) = resolving.sensitive.take() else {
+                    return Vec::new();
+                };
+                if send {
+                    self.busy = Some(("Sync source".into(), None));
+                    let command = if resolution {
+                        cmd::sources_resolve(
+                            RESOLVE,
+                            &resolving.slug,
+                            &resolving.file,
+                            &resolving.text,
+                            true,
+                        )
+                    } else {
+                        cmd::sources_sync(SYNC, &resolving.slug, true)
+                    };
+                    return vec![command, self.running(SOURCES, "Sync source")];
+                }
+                if !resolution {
+                    self.resolving = None;
+                    let mut commands =
+                        vec![self.report(SOURCES, "Sync source · Cancelled".into(), "warning")];
+                    commands.extend(self.refresh());
+                    return commands;
+                }
+                resolving
+                    .stale
+                    .push(format!("{} was not saved", resolving.file));
+                if resolving.queue.is_empty() {
+                    self.sync_done()
+                } else {
+                    self.next_conflict()
+                }
             }
             Msg::Model => self.choose(Options {
                 model: Some(value),
@@ -1934,6 +2012,33 @@ impl Settings {
         ];
         if let Some(edit) = self.editing.as_ref().filter(|edit| edit.index == index) {
             detail.push(self.view_edit(edit, source, busy, &id));
+        }
+        if let Some((keys, _)) = self
+            .resolving
+            .as_ref()
+            .filter(|resolving| resolving.slug == slug)
+            .and_then(|resolving| resolving.sensitive.as_ref())
+        {
+            detail.push(
+                ui::column(vec![
+                    ui::text(format!(
+                        "Sync sends values of these Dictionary variables to \"{name}\" on GitHub, where everyone with access to the repository can read them: {}",
+                        keys.join(", ")
+                    ))
+                    .key(id("sensitive-keys")),
+                    ui::row(vec![
+                        ui::button("Send anyway", &Msg::SendSensitive(true))
+                            .variant("tab")
+                            .key(id("sensitive-send"))
+                            .disabled(busy),
+                        ui::button("Cancel", &Msg::SendSensitive(false))
+                            .variant("tab")
+                            .key(id("sensitive-cancel")),
+                    ]),
+                ])
+                .variant("warning")
+                .key(id("sensitive")),
+            );
         }
         if self.removing == Some(index) {
             detail.push(ui::column(vec![

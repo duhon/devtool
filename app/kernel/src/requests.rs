@@ -697,12 +697,13 @@ pub fn hosted(name: &str, mut args: Value, native: bool) -> Option<Hosted> {
             After::Sources,
         )),
         "sources.sync" => Some(Hosted::Request(
-            json!({"service":"sources","op":"sync","source":args["source"]}),
+            json!({"service":"sources","op":"sync","source":args["source"],
+                "confirmed":args["confirmed"]}),
             After::Sources,
         )),
         "sources.resolve" => Some(Hosted::Request(
             json!({"service":"sources","op":"resolve","source":args["source"],
-                "file":args["file"],"text":args["text"]}),
+                "file":args["file"],"text":args["text"],"confirmed":args["confirmed"]}),
             After::Sources,
         )),
         "sources.open" => request(json!({"service":"sources","op":"open","source":args["source"]})),

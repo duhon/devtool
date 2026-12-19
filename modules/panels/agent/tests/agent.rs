@@ -334,3 +334,60 @@ fn tool_questions_wait_in_the_chat_and_the_answer_goes_back_to_the_tool() {
         json!({"allow": false})
     );
 }
+
+#[test]
+fn password_values_are_read_only_after_the_user_allows_it_each_time() {
+    let mut agent = loaded();
+    let (_, turn) = start(&mut agent, "inspect");
+    let metadata = json!({"origin": "https://shop.example", "url": "https://shop.example/login",
+        "title": "Login", "pageId": "p1"});
+    let inspect = |agent: &mut Agent, passwords: bool| {
+        let cmds = agent.update(Event::ToolCall {
+            tag: "call".into(),
+            name: "page_inspect".into(),
+            args: json!({"turn": turn, "arguments": {"pageId": "p1", "passwords": passwords}}),
+        });
+        let tag = find(&cmds, "page.eval").tag.clone();
+        reply(agent, &tag, metadata.clone())
+    };
+    // Answers the inspection the page agent runs, checking what it was asked.
+    let runs = |agent: &mut Agent, cmds: &[Cmd], passwords: bool| {
+        let eval = find(cmds, "page.eval");
+        let expression = eval.args()["expression"].as_str().unwrap().to_owned();
+        assert!(
+            expression.contains(&format!("\"passwords\":{passwords}")),
+            "{expression}"
+        );
+        let cmds = reply(agent, &eval.tag.clone(), json!({"items": []}));
+        assert!(names(&cmds).contains(&"agent.reply"));
+    };
+    let cmds = inspect(&mut agent, false);
+    runs(&mut agent, &cmds, false);
+
+    assert!(
+        !names(&inspect(&mut agent, true)).contains(&"page.eval"),
+        "asks first"
+    );
+    assert!(format!("{:?}", agent.view()).contains("agent-page-passwords"));
+    let cmds = agent.update(Event::Ui {
+        msg: Msg::DenyPage,
+        value: None,
+    });
+    assert!(find(&cmds, "agent.reply").args()["result"]["error"].is_string());
+
+    assert!(
+        !names(&inspect(&mut agent, true)).contains(&"page.eval"),
+        "asks again"
+    );
+    let cmds = agent.update(Event::Ui {
+        msg: Msg::ApprovePage,
+        value: None,
+    });
+    let tag = find(&cmds, "page.eval").tag.clone();
+    let cmds = reply(&mut agent, &tag, metadata.clone());
+    runs(&mut agent, &cmds, true);
+    assert!(
+        !names(&inspect(&mut agent, true)).contains(&"page.eval"),
+        "the approval was for one call"
+    );
+}
